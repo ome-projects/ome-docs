@@ -56,8 +56,8 @@ Changing the policy doesn't start a rollout. OME uses the new value from then on
 
 OME takes `lifecycle.restartPolicy` from the first of these that has one:
 
-1. The component in the InferenceService: `spec.engine`, `spec.decoder` or `spec.router`.
-2. The component's config in the serving runtime: `spec.engineConfig`, `spec.decoderConfig` or `spec.routerConfig`.
+1. The component in the InferenceService: `spec.engine`, `spec.decoder`, `spec.encoder` or `spec.router`.
+2. The component's config in the serving runtime: `spec.engineConfig`, `spec.decoderConfig`, `spec.encoderConfig` or `spec.routerConfig`.
 3. The default for the Instance's shape, from the table above.
 
 There's no cluster-wide setting. A runtime sets the policy for the InferenceServices that use it and don't set their own:

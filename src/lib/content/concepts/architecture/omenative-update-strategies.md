@@ -151,7 +151,7 @@ To finish the rollout, set `partition` to `0` or remove it. See [Conditions](dep
 OME fills in each field of a component's update strategy from the first of these that sets it:
 
 1. The component in the InferenceService, such as `spec.engine.lifecycle.updateStrategy`.
-2. The runtime's `engineConfig`, `decoderConfig` or `routerConfig`, such as `spec.engineConfig.lifecycle.updateStrategy`. OME merges it field by field, so an InferenceService that sets only the type keeps the runtime's budgets.
+2. The runtime's `engineConfig`, `decoderConfig`, `encoderConfig` or `routerConfig`, such as `spec.engineConfig.lifecycle.updateStrategy`. OME merges it field by field, so an InferenceService that sets only the type keeps the runtime's budgets.
 3. The operator default for the component, from the chart's `ome.controller.updateStrategy`. It covers `type`, `maxSurge` and `maxUnavailable`.
 4. `SurgeThenDrain` for the type.
 
@@ -167,7 +167,7 @@ spec:
           maxUnavailable: 1
 ```
 
-The `ome-resources` chart sets these defaults for the `engine`, and the same ones for the `router` and `decoder`:
+The `ome-resources` chart sets these defaults for the `engine`, and the same ones for the `router`, `decoder` and `encoder`:
 
 ```yaml title="values.yaml"
 ome:
