@@ -282,7 +282,7 @@ Whenever the InferenceService or its runtime sets `spec.scalingPolicy`, in every
 | --- | --- |
 | `mode`, `source` | The mode in effect, and where the policy came from: `isvc` or `runtime`. |
 | `anchor`, `anchorDesired` | The anchor, and its desired Instance count. |
-| `followers` | Per follower: `component`, `ratio`, `target`, `current` — the count the follower's InferenceReplica asks for now — and `clamped`, `true` when a bound moved the target. |
+| `followers` | Per follower: `component`, `ratio`, `target`, `current` — the count the follower's InferenceReplica asks for — and `clamped`, `true` when a bound moved the target. During a hold that freezes the block, described below, every entry predates the hold. |
 | `conditions` | The `Ready` condition. |
 
 The `Ready` condition says whether the followers carry the counts the policy asks for:
@@ -293,10 +293,12 @@ The `Ready` condition says whether the followers carry the counts the policy ask
 | `True` | `Independent` | The mode is `Independent`: the components scale independently. |
 | `False` | `FollowerPending` | A follower doesn't carry its target yet; the next pass writes it. |
 | `False` | `FollowerUnavailable` | A follower's InferenceReplica isn't projected yet. |
-| `False` | `AnchorUnavailable` | The anchor's InferenceReplica is missing, or has no desired count yet. The followers keep their counts. |
-| `False` | `FollowerAutoscalerConflict` | A follower has a competing autoscaler, which holds every follower. |
+| `False` | `AnchorUnavailable` | The anchor's InferenceReplica is missing, or has no desired count yet: `anchor desired count is unavailable; follower counts are held`. The followers keep their counts, and the status block freezes. |
+| `False` | `FollowerAutoscalerConflict` | A follower has a competing autoscaler, which holds every follower at its count. The status block freezes. |
 | `False` | `InvalidPolicy` | The policy can't be applied: the anchor or a follower isn't declared or isn't on OMENative, or a ratio is invalid. The message says which; a follower it doesn't name keeps following. |
 | `False` | `ModeNotImplemented` | A stored policy carries a mode no controller coordinates. |
+
+`AnchorUnavailable` and `FollowerAutoscalerConflict` are the two holds that keep counts: the policy stays in force, each follower's InferenceReplica keeps the count it carries, and the status block freezes with it. While the last `status.scalingPolicy` has the same `mode` and `anchor` and counts to keep, `anchorDesired` and the `followers` entries repeat the last pass that resolved counts, as one snapshot — so a follower's `current` is the count its InferenceReplica asked for before the hold, not now — and the `Ready` message appends `anchorDesired and follower counts are from before the hold`, then the clamp and unbounded notes the previous message carried, as long as they still apply. A frozen entry survives only while `ratios` still lists its component at the same ratio: drop a follower, or change its ratio, and its entry leaves the block, because it would describe a policy that isn't in force. The other `False` reasons don't freeze anything: the entries beside them come from the current pass. When the anchor's count comes back, or the competing autoscaler goes, the next pass resolves fresh counts and drops the note.
 
 Apply the file and wait for the InferenceService to be ready, as the guide shows. Then read the policy's status:
 
