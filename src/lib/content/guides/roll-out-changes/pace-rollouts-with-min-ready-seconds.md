@@ -93,8 +93,8 @@ OME takes each component's window from the first of these that sets it, and uses
 
 | Set in | Field |
 | --- | --- |
-| The InferenceService | `spec.engine.lifecycle.minReadySeconds`, or the same under `decoder` or `router`. It wins even when it's `0`. |
-| The service's ServingRuntime or ClusterServingRuntime | `spec.engineConfig.lifecycle.minReadySeconds`, or the same under `decoderConfig` or `routerConfig`. |
+| The InferenceService | `spec.engine.lifecycle.minReadySeconds`, or the same under `decoder`, `encoder` or `router`. It wins even when it's `0`. |
+| The service's ServingRuntime or ClusterServingRuntime | `spec.engineConfig.lifecycle.minReadySeconds`, or the same under `decoderConfig`, `encoderConfig` or `routerConfig`. |
 | The cluster | `ome.controller.minReadySeconds` in the `ome-resources` chart, unset by default. |
 
 The value is a whole number of seconds, 0 or more.

@@ -75,7 +75,7 @@ kubectl apply -f qwen3-0-6b-deadlines.yaml
 inferenceservice.ome.io/qwen3-0-6b created
 ```
 
-To set a default for every InferenceService that uses a runtime, put the same `lifecycle` block under the runtime's `engineConfig`, `decoderConfig` or `routerConfig`.
+To set a default for every InferenceService that uses a runtime, put the same `lifecycle` block under the runtime's `engineConfig`, `decoderConfig`, `encoderConfig` or `routerConfig`.
 
 Once OME has created the engine's InferenceReplica, `qwen3-0-6b-engine`, check the timeout that applies:
 
