@@ -228,9 +228,27 @@ OME moves an Instance to `Failed` when an operation can't finish. The chart sets
 
 Without `stuckPodGracePeriod`, only the deadline catches a stuck pod. Without `unschedulableGracePeriod`, an Instance waits for room as long as it takes. OME never fails an Instance whose pods all serve, at the desired count.
 
-While OME creates or restarts an Instance, it deletes and recreates any pod that has ended, such as one the kubelet evicted, until the operation's deadline. It records a `TerminalPodRecycled` warning event each time.
+OME records the most recent failure in the Instance's `lastFailure`, with the pod, container, reason, exit code and message. That includes a [recycled pod](#terminal-pods-are-recycled) or a restart, and the record stays after the Instance recovers. While an Instance is `Failed`, the InferenceReplica's `Ready` condition has the reason `InstanceFailed`, and `RolloutStalled` is `True` when the failure came during a rollout: see [Conditions](../architecture/deployment-modes.md#conditions).
 
-OME records the most recent failure in the Instance's `lastFailure`, with the pod, container, reason, exit code and message. That includes a recycled pod or a restart, and the record stays after the Instance recovers. While an Instance is `Failed`, the InferenceReplica's `Ready` condition has the reason `InstanceFailed`, and `RolloutStalled` is `True` when the failure came during a rollout: see [Conditions](../architecture/deployment-modes.md#conditions).
+### Terminal pods are recycled
+
+A pod in a terminal phase — `Failed` or `Succeeded`, like one the kubelet evicted — never runs again, but it still holds one of its Instance's pod names. Every operation that puts pods in place replaces such a pod at once rather than read it as present to the operation's deadline: a create, a restart, and an update on any of its paths — the replacement a [SurgeThenDrain](../architecture/omenative-update-strategies.md#surgethendrain) update builds, a member of a multi-pod surge, the pods a `Drain` step rebuilds, and the pods an `InPlace` step patches, where OME deletes the dead pod and recreates it rather than patch it. The recycle reads only the pods the attempt itself places or patches, so the old pods a surge leaves serving are never deleted by it.
+
+OME records one `TerminalPodRecycled` warning event per recycle. The message names the pods with their phase and reason, the operation and the attempt's recycle count, and a multi-pod surge's event names the replacement's [index](#index), while the count and the `lastFailure` go to the source's row, which owns the update. For the example's Instance 0, whose update's replacement pod the kubelet evicted a second time:
+
+```bash
+kubectl get events -n qwen3-0-6b --field-selector reason=TerminalPodRecycled \
+  -o custom-columns=TYPE:.type,MESSAGE:.message
+```
+
+```output
+TYPE      MESSAGE
+Warning   OMENative component=engine instance=0 deleted terminal pod(s) qwen3-0-6b-engine-0-default-1 (Failed/Evicted) for recreate (Update recycle 2)
+```
+
+An attempt's first recycle is immediate. Repeats within the same attempt follow the [`updateRetry`](#what-ome-does-with-a-failed-instance) ladder: the next recycle comes one minute after the first with the chart's settings, then twice as long after each, up to the 30-minute `maxDelay`. Without `updateRetry`, nothing paces them, and a new dead pod is recycled as soon as it's seen. Either way, the operation's deadline is the outer bound: past it, nothing is recycled, and the attempt fails as the Deadline row above says.
+
+A [migration](migration-and-transient-scale.md)'s surge is the one exception: it frees a surge pod's name at once only when the pod's node refused to admit it — the kubelet reasons `UnexpectedAdmissionError` and `OutOf` followed by a resource, as in `OutOfpods` — a pod that never ran, refused by the node's own capacity accounting. Any other terminal surge pod waits to the migration's deadline, while the source keeps serving.
 
 ### Rejected pod writes
 
