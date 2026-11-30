@@ -334,8 +334,8 @@ TrafficMap Returned, Admitted, Pages, Complete and Truncated then describe the r
 | Capacity fallback | The `CapacityFallback` condition, in the same form. |
 | Routable | The `Routable` condition, as `<status>: <reason>`. |
 | Routable freshness | The `Routable` condition's freshness and the reason for that freshness, as in `Stale: StaleGeneration`. A current condition reads `Current:`. |
-| Published | The `Published` condition, as `<status>: <reason> (<freshness>)`. |
-| Publisher | Whether the publisher acknowledged the TrafficMap, from the `Published` condition or `status.published`: `ReportedTrue` or `ReportedFalse`, `NoAcknowledgement` before it records anything, `Unknown` when it records only a generation, and `Invalid` when the record is malformed, contradicts itself or has an unrecognized reason. |
+| Published | The `Published` condition, as `<status>: <reason> (<freshness>)`. The reasons the report reads are `Published`, `Withdrawn`, `InvalidOwner`, `InvalidOptions`, `InvalidPlan`, `LegacyLifecycleActive`, `ClaimRejected`, `DrainFailed`, `ApplyFailed`, `UnpublishFailed`, `PublisherChanged` and `Unpublished`; any other, including the publisher-owned `Transitioning`, `Finalizing` and `PublicationFallback`, reads `OtherReportedReason`. |
+| Publisher | Whether the publisher acknowledged the TrafficMap, from the `Published` condition or `status.published`: `ReportedTrue` or `ReportedFalse`, `NoAcknowledgement` before it records anything, `Unknown` when it records only a generation, and `Invalid` when the record is malformed, contradicts itself or has an unrecognized reason — also when that reason is a healthy publisher state, such as a retained plan. See the warning below. |
 | Publisher fresh | Whether the acknowledgement is for the TrafficMap's current generation, as a Freshness value. `Unverifiable` before the publisher records a generation, and `Invalid` when Publisher is `Invalid`. |
 
 A condition that the TrafficMap doesn't have reads `Unknown: NotRecorded (Unverifiable)`. [Conditions](../../concepts/rollouts-and-traffic/traffic-map.md#conditions) lists each condition's reasons.
@@ -343,7 +343,13 @@ A condition that the TrafficMap doesn't have reads `Unknown: NotRecorded (Unveri
 !!! warning "A malformed drain annotation shows `Unknown: OtherReportedReason`"
     While the InferenceService's `ome.io/traffic-drain` annotation can't be parsed — after a hand edit, for example — the controller sets `OverrideActive` to `Unknown` with the reason `OverridesInvalid`, and only that condition changes: the TrafficMap keeps its last valid table, so the drains of the last valid value still hold their clusters at weight 0. `OverridesInvalid` isn't a reason this report reads, so Traffic override shows `Unknown: OtherReportedReason`. The OVERRIDE-REASON column of [`kubectl ome get trafficmaps -o wide`](get.md#trafficmaps-columns) passes the reason through as the controller wrote it, so it reads `OverridesInvalid` there. [The TrafficMap stops changing after a hand edit](../../guides/multi-cluster/drain-a-workload-cluster.md#the-trafficmap-stops-changing-after-a-hand-edit) shows how to read the parse error and fix the annotation.
 
-While a publish runs, Published reads `False: OtherReportedReason` and Publisher reads `Invalid`. Run the command again when the publish finishes. This is a known bug.
+!!! warning "`False: OtherReportedReason` with Publisher `Invalid` can be a healthy publisher state"
+    The report reads none of the publisher-owned reasons `Transitioning`, `Finalizing` and `PublicationFallback`, so with any of them Published shows `False: OtherReportedReason`, and Publisher and Publisher fresh read `Invalid`. The TrafficMap's record isn't broken: the reason it carries — which no output format of this report shows — tells a passing state from a lasting one:
+
+    - `Transitioning` and `Finalizing` pass: a publish is running, or the publisher is removing what it published while the TrafficMap is deleted. Run the command again when it finishes.
+    - `PublicationFallback` lasts: a fallback-capable publisher serves the last positive plan it retained instead of a current table with no positive weight — a deliberate state, so running the command again doesn't clear it. It ends when the publisher applies a current plan again. The built-in `gatewayapi` publisher doesn't retain plans, so only another publisher reaches this state. The TrafficMap then also has a `PublicationFallback` condition, `True` with reason `LastPositiveRetained`, which the report never shows: Condition inspect counts it only in `<total>`.
+
+    To read what the publisher is serving, read the TrafficMap itself: `kubectl describe trafficmap chat -n prod` shows both conditions with their reasons.
 
 Then each route home gets these rows:
 
@@ -399,7 +405,7 @@ TrafficMap Comp...   true
 TrafficMap Trun...   false
 Entry inspection     Validated 2/2; truncated=false
 Probe inspection     Validated 2/2; truncated=false
-Condition inspect    Validated 4/4; truncated=false
+Condition inspect    Validated 4/5; truncated=false
 Routing freshness    Current
 Traffic override     True: OverridesApplied (Current)
 Capacity fallback    False: CapacityPollingDisabled (Current)
@@ -425,7 +431,7 @@ Hint                 Recorded probes only; no CLI network probe
 View                 Bounded cells; use -o json for complete identities
 ```
 
-One drain holds `worker-a` at weight 0, so `worker-b` gets all the traffic and `OverrideActive` is `True`. The TrafficMap reflects the current InferenceService, and the publisher has acknowledged its current generation. The entries record no probe results, so Recorded probe and Probe policy read `NotRecorded`.
+One drain holds `worker-a` at weight 0, so `worker-b` gets all the traffic and `OverrideActive` is `True`. The TrafficMap reflects the current InferenceService, and the publisher has acknowledged its current generation. Condition inspect keeps four of the map's five conditions: the fifth, `PublicationFallback`, isn't one the report shows. The entries record no probe results, so Recorded probe and Probe policy read `NotRecorded`.
 
 With `-o wide`, these rows follow the Probe policy row of `worker-a`:
 
