@@ -19,9 +19,9 @@ The budgets on this page cover the components that serve your models. The OME co
 
 ## How OME picks a budget
 
-The engine, the decoder and the router each take `minAvailable` or `maxUnavailable`, as in `spec.engine.minAvailable`. Set one of the two, to a number of pods or to a percentage of the component's pods from `0%` to `100%`. A runtime can set them too, in its `engineConfig`, `decoderConfig` or `routerConfig`, and a field that the InferenceService sets overrides the same field from the runtime.
+The engine, the decoder, the router and, since v1.3, the alpha [encoder](../../concepts/serving/inference-services.md#the-encoder) each take `minAvailable` or `maxUnavailable`, as in `spec.engine.minAvailable`. Set one of the two, to a number of pods or to a percentage of the component's pods from `0%` to `100%`. A runtime can set them too, in its `engineConfig`, `decoderConfig`, `encoderConfig` or `routerConfig`, and a field that the InferenceService sets overrides the same field from the runtime.
 
-A component that sets neither field gets its mode's default. Since v1.3, the `ome-resources` chart sets the RawDeployment and OMENative defaults to `maxUnavailable: 1`, and [Step 2](#step-2-set-the-operator-defaults-for-each-mode) changes them. A manifest install has no defaults, so only the components that set a field get a PodDisruptionBudget. On v1.2.2, a RawDeployment component that sets neither field always gets `maxUnavailable: 1`.
+A component that sets neither field gets its mode's default. An encoder runs only on OMENative, so the OMENative default is the only one that can apply to it. Since v1.3, the `ome-resources` chart sets the RawDeployment and OMENative defaults to `maxUnavailable: 1`, and [Step 2](#step-2-set-the-operator-defaults-for-each-mode) changes them. A manifest install has no defaults, so only the components that set a field get a PodDisruptionBudget. On v1.2.2, a RawDeployment component that sets neither field always gets `maxUnavailable: 1`.
 
 | Budget | Of four pods, evictions can take down | Notes |
 | --- | --- | --- |
@@ -230,7 +230,7 @@ Keep one field, with a value such as `2` or `50%`, and apply the InferenceServic
 
 ### A component stops updating {since=v1.3}
 
-OME stops creating and updating the component's workload. It also skips the components after it, in the order engine, decoder, router. It records no event, so look for the error in the manager's logs:
+OME stops creating and updating the component's workload. It also skips the components after it, in the order engine, decoder, encoder, router. It records no event, so look for the error in the manager's logs:
 
 ```bash
 kubectl logs -n ome -l control-plane=ome-controller-manager --tail=-1 | grep qwen3-0-6b
@@ -243,7 +243,7 @@ The lines include `Failed to reconcile component` and an error that starts with 
 | `failed to resolve engine PodDisruptionBudget` | The runtime sets one field for the component and the InferenceService sets the other, or the runtime's value is invalid. | Set the runtime's field in the InferenceService in place of the other one, or fix it in the runtime. |
 | `failed to preflight engine PodDisruptionBudget` | A PodDisruptionBudget that OME didn't create has the component's name. | Delete it with `kubectl delete pdb qwen3-0-6b-engine -n qwen3-0-6b`. |
 
-For the decoder or the router, the error names that component. OME retries, so the components update once you fix the cause.
+For the decoder, the encoder or the router, the error names that component. OME retries, so the components update once you fix the cause.
 
 ### Every InferenceService stops updating {#every-inferenceservice-stops-reconciling since=v1.3}
 
