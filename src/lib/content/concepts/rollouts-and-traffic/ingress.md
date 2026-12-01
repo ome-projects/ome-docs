@@ -195,7 +195,7 @@ For `llama-chat`, with `domain: example.com` and the chart's other values, `stat
 | A Kubernetes Ingress | `http://llama-chat.llama-demo.example.com:8080` |
 | HTTPRoutes | `http://llm.example.com/llama-demo/llama-chat/` |
 
-- With an Ingress, the port is the router's or the engine's Service port, read from the Service itself. Until the port reads, `status.url` and `status.address` stay unset and `IngressReady` is `False` with the reason `TargetServicePortNotAvailable`: OME never writes a guessed port. Send requests to your ingress controller's port instead.
+- With an Ingress, the port is the router's or the engine's Service port, read from the Service itself. Until the port reads, `status.url` and `status.address` stay unset — OME never writes a guessed port, and the wait shows in the controller's log, not on `IngressReady`: see [When IngressReady is True](#when-ingressready-is-true). Send requests to your ingress controller's port instead.
 - With HTTPRoutes, `status.url` is the address on the primary Gateway. With more Gateways, `status.addresses` lists the address on each, as [Use multiple gateways](../../guides/networking/multiple-gateways.md) shows.
 - With HTTPRoutes, send requests to `status.url`. The routes don't serve the component URLs in `status.components`.
 
@@ -216,11 +216,12 @@ When `IngressReady` is `False`, its reason and message say why:
 | Reason | Message | Meaning |
 | --- | --- | --- |
 | `ComponentNotReady` | `Target service not ready for ingress creation`, or `engine component not ready for HTTPRoute creation` | OME creates the Ingress once the component is ready, and the HTTPRoute once the component is ready or, for an OMENative component, has a serving Instance: see [Routes](#routes). |
-| `TargetServicePortNotAvailable` | `target Service port not read:`, then the error, such as `services "llama-chat-engine" not found` or `service llama-demo/llama-chat-engine declares no port` | The Ingress exists, but OME can't read the port that `status.url` names from the target Service — the router's, or the engine's when there's no router. The URL and `status.address` stay unset, and the pass ends with the error, so OME retries until the Service declares a port. |
 | `ParentStatusNotAvailable` | `engine HTTPRoute awaiting gateway programming`, `engine HTTPRoute awaiting gateway reprogramming`, or `Engine HttpRouteNotReady` | A Gateway hasn't reported on the route's current generation: OME just created the route, just [updated it](#route-edits-and-gateway-acceptance), or a Gateway's report is missing or names an older generation. |
 | The Gateway's reason, such as `NotAllowedByListeners` | `Engine`, then the Gateway's message | The Gateway reports a `False` condition at the route's current generation. |
 
 The HTTPRoute messages name the component, the engine in these examples. [Troubleshooting](../../guides/networking/configure-ingress.md#troubleshooting) in Configure ingress says what to do.
+
+With a Kubernetes Ingress, the wait for the target Service's port never shows on the condition. A pass that can't read the port — the Service is absent, or declares no port — ends with the error and retries, without recording the wait in the status: the Ingress can exist while `status.url` stays unset, and `IngressReady` keeps its previous reason, `ComponentNotReady` from before the Ingress on a new InferenceService. The controller's log carries the error, `fails to reconcile ingress: target service port:`, then the cause, such as `services "llama-chat-engine" not found` or `service llama-demo/llama-chat-engine declares no port`. Once the Service declares a port, the next pass writes `status.url` and `IngressReady` turns `True`.
 
 ### Route edits and gateway acceptance
 
