@@ -183,7 +183,7 @@ When you change the model or a node:
 | Change | What happens |
 | --- | --- |
 | `nodeSelector` or `nodeAffinity` | Nodes that stop matching delete their copy, and nodes that start matching download it. Since v1.3, nodes that still match keep their copy. On v1.2.2, they process the model again. |
-| The model's labels, an annotation whose key starts with `ome.io/repair`, or another `storage` field, such as `storageUri`, `path` or `key` | All matching nodes process the model again. Among annotations, a change to one the agent doesn't act on requests nothing: adding, changing or removing a [repair annotation](../../reference/api/labels-and-annotations.md#basemodel-annotations), such as `ome.io/repair-request: "1"`, requests the pass, and since v1.3, `ome.io/artifact-residency: Evicted` makes the matching nodes [evict the model's weights](#evict-a-models-weights) instead. A `downloadPolicy` change does this only for `hf://` models. Changing an `hf://` model's `storageUri` alone downloads over the old files by default, so [change `path` too](#change-the-hf-source). |
+| The model's labels, an annotation whose key starts with `ome.io/repair`, or another `storage` field, such as `storageUri`, `path` or `key` | All matching nodes process the model again. Among annotations, a change to one the agent doesn't act on requests nothing: adding, changing or removing a [repair annotation](../../reference/api/labels-and-annotations.md#basemodel-annotations), such as `ome.io/repair-request: "1"`, requests the pass, and `ome.io/artifact-residency: Evicted` makes the matching nodes [evict the model's weights](#evict-a-models-weights) instead. A `downloadPolicy` change does this only for `hf://` models. Changing an `hf://` model's `storageUri` alone downloads over the old files by default, so [change `path` too](#change-the-hf-source). |
 | `displayName`, `modelCapabilities` or other descriptive metadata | Nodes keep their copy as it is. |
 | A node's labels | Nothing, until you [restart the agent pod](../../guides/operate-ome/model-agent.md#a-node-never-gets-the-label) on that node. The new agent downloads models that now select the node, and keeps copies of models that no longer do. |
 
@@ -237,7 +237,7 @@ OME runs an InferenceService's serving pods only on nodes where the model's labe
 | --- | --- |
 | `In_Transit` | No node has the model `Ready`, and a node is still processing it (`Updating`) — or no node reports it at all: the model agent is off, or the model selects no node that runs the agent. |
 | `Ready` | At least one node has the model ready. |
-| `Evicted` | A node [evicted the model's weights](#evict-a-models-weights), and no node has the model ready or is still processing it — even when another node has failed. Since v1.3. |
+| `Evicted` | A node [evicted the model's weights](#evict-a-models-weights), and no node has the model ready or is still processing it — even when another node has failed. |
 | `Failed` | At least one node has failed, no node has the model ready or is still processing it, and none has evicted its weights. |
 
 A model is `Ready` as soon as one node has it, so some serving pods can stay `Pending` while other nodes download it. If a model stays `In_Transit` or becomes `Failed`, see [Troubleshooting](../../guides/operate-ome/model-agent.md#troubleshooting) in the model agent guide, or in the [PVC guide](../../guides/deploy-models/serve-models-from-pvc.md#troubleshooting) for a `pvc://` model.
@@ -269,7 +269,7 @@ A `pvc://` model's fields do stay fresh. OME rewrites its whole status, and stam
 
 To stop new use of a model, set `disabled: true` in its spec. The admission webhook then rejects new and changed InferenceServices that use it, with `model qwen2-5-7b-instruct is disabled`. OME also stops creating or updating their serving workloads, and records a `ModelReconcileError` event with `specified base model qwen2-5-7b-instruct is disabled`. Running pods keep running, and the weights stay on the nodes.
 
-### Evict a model's weights {since=v1.3}
+### Evict a model's weights
 
 To free a model's space on the nodes without deleting the model, set the annotation `ome.io/artifact-residency: Evicted` on it. Unlike [deleting the model](#deleting-a-model), eviction keeps the BaseModel or ClusterBaseModel: its spec and [the metadata OME read from the files](#what-ome-learns-from-the-model) stay, so the model can get its weights back later.
 
