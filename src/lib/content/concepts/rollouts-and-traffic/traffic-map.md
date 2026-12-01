@@ -388,7 +388,7 @@ kubectl get inferenceservice llama-chat -n llama-demo \
 False PositiveFloorRequired: placement movement requires positive component floors: placement movement requires a positive engine floor
 ```
 
-The message names a component whose floor is 0, as above, or reads `Configure positive component minReplicas before moving the retained home`.
+The message names a component whose floor is 0, as above, or reads `Configure positive component minReplicas before moving the retained home`. One case names none: in mode `All`, a floor set back to 0 mid-move gets the bare `placement movement requires positive component floors`.
 
 !!! note
     The floors are what a move can count. A move retires a home only once the replicas the plan keeps elsewhere are accounted for, and a floor of 0 is met by no replicas at all: placement can't tell an idle scale-to-zero copy from a lost one, so a zero floor can't vouch for a replacement, or release the home that runs it.
