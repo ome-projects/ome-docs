@@ -347,6 +347,7 @@ spec:
 | `restartPolicy` | `RecreateInstanceOnPodRestart` | When a pod of a ready Instance fails, disappears or restarts its `ome-container`, OME recreates the whole Instance. |
 | `readyPolicy` | `AllPodReady` | An Instance is ready when all its pods are. An engine with a leader and a worker must use this value. |
 | `instanceReadyTimeout` | `30m` in the chart | How long a new Instance has to become ready before OME marks it `Failed`. |
+| `leaderGoneGracePeriod` | Unset: every terminating pod keeps its own grace | The most time a still-terminating worker gets once its Instance's leader pod is gone. The example leaves it unset. See [Bound worker termination once the leader is gone](#bound-worker-termination-once-the-leader-is-gone). |
 | `updateStrategy.type` | `SurgeThenDrain` | An update brings up a whole new Instance, then drains an old one once the new one is ready. |
 | `maxSurge` | `25%` of the Instances, rounded up, in the chart | How many new Instances an update brings up at once. |
 | `maxUnavailable` | No limit under `SurgeThenDrain` | How many Instances OME rebuilds at once when a pod is stuck, for example in `CrashLoopBackOff`. See [The crash-loop repair](../../concepts/omenative/instance-restart-policy.md#the-crash-loop-repair). |
@@ -362,6 +363,50 @@ inferenceservice.ome.io/qwen3-multi-node configured
 ```
 
 [Instance restart policy](../../concepts/omenative/instance-restart-policy.md) and [OMENative update strategies](../../concepts/architecture/omenative-update-strategies.md) explain the other policies and strategies.
+
+### Bound worker termination once the leader is gone
+
+A long `terminationGracePeriodSeconds` on the runtime's pods lets a draining leader finish the requests it holds. For the workers, that grace buys nothing once the leader is gone: a gang serves only through its leader, so a worker that outlives it can't finish anything, and it keeps its GPUs until its own grace runs out. Under [SurgeThenDrain](../../concepts/architecture/omenative-update-strategies.md#surgethendrain), those are GPUs the update isn't finished without.
+
+`lifecycle.leaderGoneGracePeriod` is the most time a still-terminating worker gets once its Instance's leader pod is gone. Set it next to the other lifecycle fields:
+
+```yaml
+spec:
+  engine:
+    lifecycle:
+      leaderGoneGracePeriod: 30s
+```
+
+With the field set, OME deletes each such worker once more, with this value as its grace. The step only shortens deletions that are already underway:
+
+- OME starts no deletion for the field: a pod that isn't terminating is never touched. The field acts in every way a multi-pod Instance is taken down — a rollout, a scale-down, a restart, a move to another node and the deletion of the InferenceService.
+- The leader counts as gone when its pod object is gone, or when the pod has ended, in phase `Succeeded` or `Failed`. It's the leader built with the worker that counts, the one of the same [incarnation](../../concepts/omenative/instances.md#incarnation): a restarted Instance's new leader doesn't stand in for the old one.
+- The leader keeps its own grace, and so does a worker whose grace ends sooner anyway: one that shows a grace at or under the value, or has no more than the value of it left.
+- A single-pod Instance has no leader, so the field does nothing there.
+
+How soon the workers stop depends on when their leader goes. The API server counts the shorter grace from the pod's first delete, and the kubelet counts it from the moment it learns of it. For an Instance whose pods are deleted together with 480 seconds of grace, under `leaderGoneGracePeriod: 30s`:
+
+- The leader's pod is gone after 5 seconds. OME shortens each worker's grace, its kubelet counts the 30 seconds from the moment it learns of it, and the workers are gone after about 36 seconds instead of 480.
+- The leader takes 60 seconds, longer than the 30. The workers' shorter grace, counted from their first delete, is already over, so the API server leaves each a grace of 1 second, and its kubelet stops it about 2 seconds later: the workers are gone about 62 seconds after their delete, right behind their leader.
+
+Each pass that shortens graces records one Normal `LeaderGoneGraceShortened` event per Instance, naming the pods, the grace they had and when their kubelets stop them. Pods whose first delete is already older than the value get a second event of their own. Read the messages:
+
+```bash
+kubectl get events -n qwen3-multi-node --field-selector reason=LeaderGoneGraceShortened \
+  -o jsonpath='{range .items[*]}{.message}{"\n"}{end}'
+```
+
+For a worker deleted with 480 seconds of grace whose leader went within the 30, the output is:
+
+```output
+OMENative component=engine instance=0: the leader pod of this gang is gone, and 1 pod is still terminating: qwen3-multi-node-engine-0-worker-0. OME shortened its termination grace from 480s to 30s (lifecycle.leaderGoneGracePeriod), because a pod of a gang cannot finish its work without the leader. Its kubelet counts the 30s from the moment it learns of them and then sends SIGKILL.
+```
+
+A value set here, on the InferenceService's engine, wins. An engine that sets none inherits the runtime's `engineConfig.lifecycle.leaderGoneGracePeriod`, and when neither sets the field, nothing shortens anything: there's no chart or ConfigMap default, and every pod keeps its own grace.
+
+The value must be above `0s`, and a fraction of a second counts as a whole second. OME hands the value to each worker as its termination grace, and a grace of 0 would remove the pod object at once, before its kubelet reported the containers stopped, so the CRD refuses `0s` and negative values with `leaderGoneGracePeriod must be above 0s, for example 30s. Leave it unset to keep the termination grace each pod has.`
+
+While the field is set, OME also waits longer before it treats such a worker's kubelet as failed: the [force-delete escalation](recover-stuck-deletions.md#when-it-fires) counts its wait from up to the larger of the field's value and the grace the pod shows past the pod's `deletionTimestamp`, since a delete that shortens the grace moves that timestamp earlier while the kubelet counts the new grace from the moment it learns of it.
 
 ## Troubleshooting
 
