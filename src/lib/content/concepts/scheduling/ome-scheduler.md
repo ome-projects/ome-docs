@@ -35,6 +35,16 @@ A gang's members are the pods whose `scheduling.x-k8s.io/pod-group` label names 
 
 A member waits up to the PodGroup's `scheduleTimeoutSeconds`. When the PodGroup sets none, the chart's `scheduler.plugin.defaultPermitTimeoutSeconds` applies, 600 seconds by default. If a member fails after it has a node, for example when its wait times out, the scheduler releases the domain and retries the members that haven't bound. Members that already bound keep their nodes, and the gang stays in their domain.
 
+## How it preempts for a gang
+
+By default, the scheduler evicts nothing: a gang that fits in no domain waits until one has room. The chart's `scheduler.plugin.preemption.enabled` turns on gang preemption, which lets such a gang free one whole domain by evicting the lower-priority work there. [Turn on gang preemption](../../guides/operate-ome/ome-scheduler.md#turn-on-gang-preemption) sets it up.
+
+Preemption follows pod priority, and work leaves a domain in units that are never split: every pod of a lower-priority gang, or a lower-priority pod in no gang. A unit is evicted only when every one of its pods ranks below the waiting gang's, so equal priority is never enough, and a gang still reserving room — one forming, or itself waiting for a preemption — is never evicted. A gang whose pods set `preemptionPolicy: Never` doesn't preempt. Among the domains that fit the gang once eligible units are gone, the scheduler evicts the least: in each domain it keeps every unit the gang still fits beside, most important first, and across domains it picks the one whose most important evicted unit ranks lowest, breaking ties toward fewer units, then fewer accelerators and pods.
+
+The scheduler reserves the domain for the gang before the first eviction, then deletes every pod of each evicted unit, including an evicted gang's members that have no node yet, so no part of it is left behind. While the evicted pods shut down, the gang's pods stay `Pending`, and no other gang or standalone pod on the OME scheduler can take the freed room; the default scheduler can still place pods there. The hold lasts up to the slowest evicted pod's termination grace plus the gang's own permit timeout. When the domain still can't fit the gang by then, the gang plans afresh, so a domain that never empties isn't held forever.
+
+[Scheduling events](../../reference/scheduling/ome-scheduler-configuration.md#scheduling-events) lists the preemption messages and what the evicted pods see, and [Metrics](../../reference/scheduling/ome-scheduler-configuration.md#metrics) the `ome_scheduler_gang_preemption_total` results that count the decisions.
+
 ## How OME workloads use it
 
 OME creates the gangs, but you choose their scheduler. When the scheduler-plugins PodGroup CRD is installed, OME creates a PodGroup for each [OMENative](../omenative/overview.md) [Instance](../omenative/instances.md) that has more than one pod. The PodGroup's `minMember` is the Instance's pod count, so the gang is the whole Instance. With the ome-resources chart's defaults, its `scheduleTimeoutSeconds` is 600 seconds, as [Bound the gang schedule timeout](../serving/gang-scheduling.md#bound-the-gang-schedule-timeout) explains.
@@ -71,7 +81,7 @@ Pods that the OME scheduler places get a `Scheduled` event from `ome-scheduler`.
 
 | Reason | What it means |
 | --- | --- |
-| `no domain has room for gang {namespace}/{name}` | No domain has room for the whole gang. The gang waits until one does. |
+| `no domain has room for gang {namespace}/{name}` | No domain has room for the whole gang. The gang waits until one does, or frees one when [preemption](#how-it-preempts-for-a-gang) is on. |
 | `PodGroup {namespace}/{name} must declare ome.io/topology-key or the scheduler must configure topologyKey` | The gang has no domain label. Set the component's `topologyKey`, or the chart's `scheduler.plugin.topologyKey`. |
 | `PodGroup {namespace}/{name} not resolvable yet` | The PodGroup doesn't exist, usually because OME found no PodGroup CRD when its manager started. Install the CRD, and restart the manager. |
 
@@ -81,7 +91,7 @@ Pods that the OME scheduler places get a `Scheduled` event from `ome-scheduler`.
 
 The scheduler packs each gang into one domain. To also spread a component's Instances across domains for fault isolation, set the component's `topologySpread` to `Required`. With the chart's defaults, `Preferred` has no effect, as [Spread under the OME scheduler](../../guides/omenative/spread-instances-across-fault-domains.md#preferred-under-the-ome-scheduler) explains.
 
-By default, the chart turns preemption off for the OME scheduler, with `scheduler.disablePreemption: true`, because Kubernetes' built-in preemption can evict pods without freeing a whole domain. So a gang waits for capacity instead. The default scheduler still preempts for the pods it places.
+The chart turns Kubernetes' built-in preemption off for the OME scheduler, with `scheduler.disablePreemption: true`, because it can evict pods without freeing a whole domain. By default a gang therefore waits for capacity; turning on `scheduler.plugin.preemption.enabled` lets it free one whole domain instead, as [How it preempts for a gang](#how-it-preempts-for-a-gang) explains. The default scheduler still preempts for the pods it places.
 
 ## Next steps
 
