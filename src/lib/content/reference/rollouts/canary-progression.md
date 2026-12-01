@@ -304,7 +304,7 @@ The canary's phase is a projection: OME computes `rolloutPhase` from the canary'
 
 - The canary parks at `Failed` at its current step, and `status.components.<component>.canary.failed.reason` records `PhaseWritten`, timed at the pass that read the write.
 - The traffic split stays as written, as under a ready-timeout park; it doesn't return to the stable revision the way a [crash park](#crash-looping-canary-pods)'s does.
-- OME announces the hold once, with the Warning event `CanaryRollHeld` naming `PhaseWritten` as the reason. No event comes before it: the other parks follow an event that carries the cause's detail, and this write brings no detail of its own.
+- OME announces the hold once, with the Warning event `CanaryRollHeld` naming `PhaseWritten` as the reason. No event comes before it: where a park's cause carries detail of its own, such as a [crash](#crash-looping-canary-pods) or [the cutover timeout](#the-cutover-after-the-last-step), an event names that detail first, and this write brings none.
 
 The park is the standard hold — [What a `Failed` canary holds](#what-a-failed-canary-holds) says what stops moving — and it ends the same three ways: a [rollback](../../guides/roll-out-changes/promote-or-roll-back-a-canary.md#roll-back-the-canary), a resume or a new revision.
 
