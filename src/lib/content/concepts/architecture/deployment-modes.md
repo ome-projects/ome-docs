@@ -281,7 +281,7 @@ REPLICAS   READY   SERVING   REVISION
 - `Sequential` waits for another component's turn or soak.
 - `Budget` keeps to the surge and unavailability budgets.
 - `RetryBlock` backs off before it retries a failed update.
-- `Held` stops updates to a revision whose retries ran out, until a newer revision replaces it or you [release it](../../guides/roll-out-changes/release-a-held-revision.md).
+- `Held` stops updates to a revision whose retries ran out, until a newer revision replaces it or you [release it](../../guides/roll-out-changes/release-a-held-revision.md). In [engine-decoder batches](../rollouts-and-traffic/rollout-groups.md#batches-for-the-engine-and-the-decoder) whose operator rules name a first side, a wait on that side while its revision is held reads `Held` too, naming the held side and its record: a corrected revision, or a release on that side, resumes both sides.
 
 ### Per-Instance status
 
