@@ -17,7 +17,7 @@ Put the block in `spec.engine`, `spec.decoder`, [`spec.encoder`](inference-servi
 | `HPA` | Scale on CPU, memory or another metric from the Kubernetes metrics APIs. | A HorizontalPodAutoscaler, `llama-3-2-1b-instruct-engine`. | The HorizontalPodAutoscaler. |
 | `KEDA` | Scale on a Prometheus query or another KEDA trigger, or scale a RawDeployment component to zero. | A ScaledObject, `scaledobject-llama-3-2-1b-instruct-engine`. | KEDA, through a HorizontalPodAutoscaler that it controls. |
 | `External` | Scale with an autoscaler that you run. | Nothing. | Your autoscaler. |
-| `None` | Run a fixed number of replicas. | Nothing. | OME, which holds the count at `minReplicas`, even after a `kubectl scale`. A [proportional follower](#proportional-scaling) is held at its target instead. |
+| `None` | Run a fixed number of replicas. | Nothing. | OME, which holds the count at `minReplicas`, even after a `kubectl scale`. A [proportional follower](#proportional-scaling) is held at its target instead, and a [released follower](#released-followers) keeps the count it carries. |
 
 ## HPA
 
@@ -276,13 +276,13 @@ OME alone writes a follower's count:
 
 The webhook also rejects a `proportional` block with mode `Independent`, an empty `ratios`, a ratio that names the anchor or a component the object doesn't declare, and `spec.replicaRefs` with `Proportional scaling requires InferenceService-owned replicas`. A declared deployment mode that isn't OMENative is rejected with a message like `Proportional scaling requires OMENative decoder, not deployment mode "RawDeployment"`; a component whose mode only resolves to something else at reconcile holds with `InvalidPolicy` instead. The same checks run on a runtime's `scalingPolicy`, against `engineConfig`, `decoderConfig`, `encoderConfig` and `routerConfig`. The webhook validates the policy when you create the object and when an update sets or changes it, or changes a component's autoscaler settings or deployment mode, so an unchanged stored policy never blocks an unrelated update.
 
-Whenever the InferenceService or its runtime sets `spec.scalingPolicy`, in every mode, OME reports it in `status.scalingPolicy`:
+Whenever the InferenceService or its runtime sets `spec.scalingPolicy`, in every mode, OME reports it in `status.scalingPolicy`. The block also outlives a removed policy while a [released follower](#released-followers) still keeps a record:
 
 | Field | What it says |
 | --- | --- |
 | `mode`, `source` | The mode in effect, and where the policy came from: `isvc` or `runtime`. |
 | `anchor`, `anchorDesired` | The anchor, and its desired Instance count. |
-| `followers` | Per follower: `component`, `ratio`, `target`, `current` — the count the follower's InferenceReplica asks for — and `clamped`, `true` when a bound moved the target. During a hold that freezes the block, described below, every entry predates the hold. |
+| `followers` | Per follower: `component`, `ratio`, `target`, `current` — the count the follower's InferenceReplica asks for — and `clamped`, `true` when a bound moved the target. An entry with `released: true` records a component that stopped following, and its fields read differently: see [Released followers](#released-followers). During a hold that freezes the block, described below, every entry but a released one predates the hold. |
 | `conditions` | The `Ready` condition. |
 
 The `Ready` condition says whether the followers carry the counts the policy asks for:
@@ -291,6 +291,7 @@ The `Ready` condition says whether the followers carry the counts the policy ask
 | --- | --- | --- |
 | `True` | `Applied` | Every follower's desired count matches its target. |
 | `True` | `Independent` | The mode is `Independent`: the components scale independently. |
+| `True` | `Released` | The policy is removed, and the block stands only for its [released followers](#released-followers), each keeping its count. |
 | `False` | `FollowerPending` | A follower doesn't carry its target yet; the next pass writes it. |
 | `False` | `FollowerUnavailable` | A follower's InferenceReplica isn't projected yet. |
 | `False` | `AnchorUnavailable` | The anchor's InferenceReplica is missing, or has no desired count yet: `anchor desired count is unavailable; follower counts are held`. The followers keep their counts, and the status block freezes. |
@@ -298,7 +299,7 @@ The `Ready` condition says whether the followers carry the counts the policy ask
 | `False` | `InvalidPolicy` | The policy can't be applied: the anchor or a follower isn't declared or isn't on OMENative, or a ratio is invalid. The message says which; a follower it doesn't name keeps following. |
 | `False` | `ModeNotImplemented` | A stored policy carries a mode no controller coordinates. |
 
-`AnchorUnavailable` and `FollowerAutoscalerConflict` are the two holds that keep counts: the policy stays in force, each follower's InferenceReplica keeps the count it carries, and the status block freezes with it. While the last `status.scalingPolicy` has the same `mode` and `anchor` and counts to keep, `anchorDesired` and the `followers` entries repeat the last pass that resolved counts, as one snapshot — so a follower's `current` is the count its InferenceReplica asked for before the hold, not now — and the `Ready` message appends `anchorDesired and follower counts are from before the hold`, then the clamp and unbounded notes the previous message carried, as long as they still apply. A frozen entry survives only while `ratios` still lists its component at the same ratio: drop a follower, or change its ratio, and its entry leaves the block, because it would describe a policy that isn't in force. The other `False` reasons don't freeze anything: the entries beside them come from the current pass. When the anchor's count comes back, or the competing autoscaler goes, the next pass resolves fresh counts and drops the note.
+`AnchorUnavailable` and `FollowerAutoscalerConflict` are the two holds that keep counts: the policy stays in force, each follower's InferenceReplica keeps the count it carries, and the status block freezes with it. While the last `status.scalingPolicy` has the same `mode` and `anchor` and counts to keep, `anchorDesired` and the `followers` entries repeat the last pass that resolved counts, as one snapshot — so a follower's `current` is the count its InferenceReplica asked for before the hold, not now — and the `Ready` message appends `anchorDesired and follower counts are from before the hold`, then the clamp and unbounded notes the previous message carried, as long as they still apply. A frozen entry survives only while `ratios` still lists its component at the same ratio: drop a follower, or change its ratio, and its entry leaves the block, because it would describe a policy that isn't in force — though a dropped follower that declares `class: None` returns as a [released](#released-followers) entry, with the count it keeps. The other `False` reasons don't freeze anything: the entries beside them come from the current pass. When the anchor's count comes back, or the competing autoscaler goes, the next pass resolves fresh counts and drops the note.
 
 Apply the file and wait for the InferenceService to be ready, as the guide shows. Then read the policy's status:
 
@@ -313,6 +314,23 @@ Proportional   engine   4         decoder    2        2         Applied
 ```
 
 The engine's HorizontalPodAutoscaler has scaled it to 4 Instances, and the decoder follows at 2. Change `ratios`, or let the anchor scale, and the followers move with the next pass.
+
+### Released followers
+
+A follower stops following when the policy no longer names it: you remove `spec.scalingPolicy`, drop the follower from `ratios`, switch `mode` to `Independent`, or make the follower the anchor. Its count isn't reset. Who owns it from there depends on the follower's `autoscaler` block:
+
+- A follower that declares `class: None`, in the InferenceService or its runtime, is released: no autoscaler owns its count, so OME keeps the count the follower carries, instead of holding it at `minReplicas` as on an ordinary `class: None` component. A `kubectl scale` on its InferenceReplica sticks, too.
+- A follower with any other block gets that autoscaler, which owns the count from the pass it appears. So does a follower with no block at all: it runs with `class: None` only while it follows, and goes back to the [default HorizontalPodAutoscaler](#which-setting-wins) once it stops.
+
+In the pass a follower stops following, OME records one Warning `ScalingFollowerReleased` event that says who owns its count now: `decoder stopped following and keeps 2 Instances; its minReplicas names 1; a new minReplicas, an autoscaler or a policy moves it` when OME keeps it, or `decoder stopped following; its autoscaler owns its count from here (2 Instances)` when an autoscaler takes it. A follower that stops following at the count its `minReplicas` names gets neither the event nor a record: holding it there is ordinary `class: None` behavior.
+
+OME records each released follower it keeps a count for in `status.scalingPolicy.followers`, with `released: true`. The entry's fields read differently from a live follower's: `ratio` is the ratio it last followed at, `current` the count it keeps, and `target` the count its `minReplicas` names — where the count goes when the record ends. The entry's note rides every `Ready` message. Remove the policy entirely, and `status.scalingPolicy` stands anyway, carrying only the released entries and a `Ready` condition `True` with reason `Released`. Beside a policy that's still set — one whose `ratios` dropped the follower, or one switched to `mode: Independent` — the released entries come after any live followers', under the live policy's own `Ready` reason.
+
+The record ends, and the count moves, when:
+
+- You set a new `minReplicas`: OME writes that count and holds it there, as on any `class: None` component. The record also ends when the count reaches the `minReplicas` it names — through a `kubectl scale`, say — and OME holds it there from then on.
+- An autoscaler takes the count: replace the `class: None` block, and the new autoscaler owns it.
+- A policy names the component again: list it in a `Proportional` policy's `ratios`, and it follows again.
 
 ## Read the result in status
 
