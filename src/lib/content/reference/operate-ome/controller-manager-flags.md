@@ -86,10 +86,10 @@ A control-plane cluster owns no models, runtimes or workloads: those live on the
 - The [AutoscalerPolicy](../../concepts/serving/autoscaler-policy.md) and [RolloutPolicy](../../concepts/rollouts-and-traffic/rollout-policy.md) status controllers.
 - One webhook: the InferenceService validator, whose runtime selection needs the runtimes and models of the cluster that serves. The copies that placement makes are validated by the workload clusters' own webhooks, against their catalogs.
 
-The manager's startup log says what the role disables, in lines such as `control-plane role: BaseModel/ClusterBaseModel/BenchmarkJob/ServingRuntime/RuntimeRevisionGC controllers disabled`.
+The manager's startup log says what the role disables, in lines such as `control-plane role: BaseModel/ClusterBaseModel/ServingRuntime/RuntimeRevisionGC controllers disabled` and `control-plane role: BenchmarkJob controller disabled`.
 
 !!! warning "Admission doesn't mean a controller runs"
-    The role turns off controllers, not their webhooks: apart from the InferenceService validator, every admission webhook still runs. So a valid BenchmarkJob created on the control-plane cluster passes admission and is never reconciled: `kubectl get benchmarkjob` shows an empty `STATUS` column, since only the controller sets the status, and a search of the manager's logs for the job's name finds nothing. The startup line above is the only trace. The same goes for models and runtimes: create them, and run benchmarks, on the workload clusters that serve.
+    The role turns off controllers, not their webhooks: apart from the InferenceService validator, every admission webhook still runs. So a valid BenchmarkJob created on the control-plane cluster passes admission and is never reconciled: `kubectl get benchmarkjob` shows an empty `STATUS` column, since only the controller sets the status, and a search of the manager's logs for the job's name finds nothing. The `control-plane role: BenchmarkJob controller disabled` startup line is the only trace. The same goes for models and runtimes: create them, and run benchmarks, on the workload clusters that serve.
 
 ## Flags without a Helm value
 
