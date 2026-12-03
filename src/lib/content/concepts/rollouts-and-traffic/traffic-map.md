@@ -355,7 +355,7 @@ Nothing is stuck. Once the fifth decoder serves on `cluster-a`, the floor falls 
 
 ## A placement move drains a cluster first
 
-Placement can zero a weight on its own, with no drain of yours. When a plan change retires one of a `Split` or `All` placement's homes, placement asks that cluster to drain first: in the control-plane InferenceService's `status.placement.candidates`, the cluster's [`allocation.drainRequested`](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-CandidateAllocationStatus) turns `true`, and the map's next table holds its entry at 0. A home that stays with a smaller share isn't drained: [its decoders and divided routers hold until their replacements are ready](#a-shrinking-share-holds-until-its-replacements-are-ready).
+Placement can zero a weight on its own, with no drain of yours. When a plan change retires one of a `Split` or `All` placement's homes, placement asks that cluster to drain first: in the control-plane InferenceService's `status.placement.candidates`, the cluster's [`allocation.drainRequested`](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-CandidateAllocationStatus) turns `true`, and the map's next table holds its entry at 0. A home that stays with a smaller share isn't drained: [its decoders and divided routers hold until their replacements are ready](#a-shrinking-share-holds-until-its-replacements-are-ready). An `All` or `Single` move starts only when every component's `minReplicas` is positive: [a service scaled to zero holds the move](#a-move-needs-a-positive-floor-on-every-component).
 
 Placement removes the InferenceService's copy from the cluster only after the map shows the zero. Until then the entry looks intact apart from its weight: it keeps its endpoint, `healthy: true` and its positive `capacity.allocated` and `capacity.ready`, and it gets no `drainRefs` — those list only the drains of the `ome.io/traffic-drain` annotation. That's the designed order of a move, not a fault, and there's nothing to undrain: the zero stays until the copy is gone and the entry leaves the table. To tell a draining cluster from a bug, read the allocations:
 
@@ -372,6 +372,28 @@ cluster-b=
 Placement is draining `cluster-a`, and `cluster-b` keeps its traffic. When a plan drains every cluster that has capacity, [Routable](#routable) turns `False` with reason `NoRoutableCapacity`, and the entries keep showing that capacity.
 
 A `Single` move to another cluster also drains the cluster it leaves, but the map never holds its entry at 0: the status update that requests the drain also makes the new cluster the plan's winner, and in `Single` mode a cluster that placement is draining leaves the table. Placement removes the copy only after the entry is gone, so the retiring cluster's replicas outlive its entry; until they're removed, the allocations above show the cluster with `drainRequested: true`.
+
+### A move needs a positive floor on every component
+
+Placement records a floor for every component of a home's copy — the component's `minReplicas` as resolved for that cluster: the service's value, or the runtime's, or the operator default when both leave it unset. The accepted floors are on the cluster's candidate, in [`allocation.currentHome.replicaFloors`](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-PlacementHomePolicy). A component with `minReplicas: 0` gives its home a zero floor, and a home that keeps its place can run one: an idle copy stays placed, and lowering a retained home's `minReplicas` is local scaling — its cluster applies it without a move.
+
+A move is held to a higher bar. In mode `All`, a plan change that retires a home — one an edited `clusterAffinity` term no longer matches — or adds one that starts with replicas, and in mode `Single`, a move to another cluster, need a positive floor on every component, on every current home — the one that retires included — and on the move's target. While any of those floors is 0, placement refuses to start the move: nothing drains — `allocation.drainRequested` stays unset — no copy reaches the destination cluster, the home that would retire keeps its copy and its traffic, and the accepted plan, the map's table and `status.placement.phase` keep their last state. The service's `PlacementConverged` condition turns `False` with reason `PositiveFloorRequired`, every pass, until the floors change:
+
+```bash
+kubectl get inferenceservice llama-chat -n llama-demo \
+  -o jsonpath='{range .status.conditions[?(@.type=="PlacementConverged")]}{.status} {.reason}: {.message}{"\n"}{end}'
+```
+
+```output
+False PositiveFloorRequired: placement movement requires positive component floors: placement movement requires a positive engine floor
+```
+
+The message names a component whose floor is 0, as above, or reads `Configure positive component minReplicas before moving the retained home`. One case names none: in mode `All`, a floor set back to 0 mid-move gets the bare `placement movement requires positive component floors`.
+
+!!! note
+    The floors are what a move can count. A move retires a home only once the replicas the plan keeps elsewhere are accounted for, and a floor of 0 is met by no replicas at all: placement can't tell an idle scale-to-zero copy from a lost one, so a zero floor can't vouch for a replacement, or release the home that runs it.
+
+To let the move run, set a positive `minReplicas` on every component the service declares — engine, decoder and router alike. Placement writes the new floors to the retained home's copy first, then starts the move. A `minReplicas` set back to 0 mid-move holds the move where it is, so keep the floors positive until `PlacementConverged` returns to `True` with reason `AllocationConverged`. Then `minReplicas: 0` is local scaling again, and the home it idles stays placed.
 
 ## Why a cluster's weight is zero
 
