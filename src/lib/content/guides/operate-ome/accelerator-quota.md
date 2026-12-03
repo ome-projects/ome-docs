@@ -276,11 +276,71 @@ OME copies the label to the pods of all components, and Kueue keeps the pods `Sc
 
 On an [OMENative](../../concepts/omenative/overview.md) component, OME keeps the label only when the pods request an accelerator in `ome.controller.quotaAcceleratorResources`, `nvidia.com/gpu` or `google.com/tpu` by default. The wait for admission doesn't count against the [readiness deadline](../../concepts/omenative/instances.md#operations).
 
-Kueue admits each pod on its own, so a nearly full budget can admit part of a multi-node Instance. Size budgets in whole Instances, with room for an update, which by default starts new pods before the old ones drain.
+By default, Kueue admits each pod on its own, so a nearly full budget can admit part of a multi-node Instance: [Admit multi-pod Instances whole](#admit-multi-pod-instances-whole) makes Kueue admit and evict each Instance as one unit. Either way, size budgets in whole Instances, with room for an update, which by default starts new pods before the old ones drain.
 
 To move a workload to another team, change the label. On OMENative, running pods keep charging the old team until the next rollout replaces them.
 
 Once Kueue admits the pods, `kubectl get aq team-beta` shows their GPUs under ADMITTED, next to the team's share under NOMINAL. The figures also sum onto `ml-research`: see [Read usage up the tree](#read-usage-up-the-tree).
+
+## Admit multi-pod Instances whole
+
+By default, each labeled pod is its own Kueue Workload, admitted on its own. For a [multi-pod Instance](../omenative/serve-a-multi-node-model.md) — a leader and its workers — that unit is too small: on a nearly full budget, Kueue can admit the leader while a worker waits for quota, a gang that holds GPUs and can never serve, and a [reclaim](#reclaim-borrowed-gpus) can evict one worker out of a running Instance.
+
+The operator setting `lifecycle.kueuePodGroups` makes the Instance the unit. OME then puts the pods of a multi-pod Instance that carry the queue label into one Kueue pod group, which Kueue runs as one Workload: it admits the whole Instance or none of it, and evicts it whole when it preempts. Each Instance is its own group, so a component's Instances still admit one by one, and a single-pod Instance is unchanged — one pod is one Workload either way. The group is Kueue's admission unit, separate from the scheduler-plugins PodGroup that [gang scheduling](../../concepts/serving/gang-scheduling.md) places with.
+
+The setting is cluster-wide, in the `lifecycle` entry of the `inferenceservice-config` ConfigMap, which the `ome-resources` chart writes from `ome.controller.lifecycle.kueuePodGroups`. The chart leaves it unset, and OME has no built-in default: absent or `false`, every pod stays its own Workload. Turn it on in the `ome-resources` values, keeping the values from [Install from source](../../getting-started/install.md#install-from-source):
+
+```yaml title="values.yaml"
+global:
+  hub: registry.example.com/ome
+ome:
+  controller:
+    tag: dev
+    lifecycle:
+      kueuePodGroups: true
+  omeAgent:
+    tag: dev
+modelAgent:
+  enabled: true
+  image:
+    tag: dev
+```
+
+```bash
+helm upgrade ome ./charts/ome-resources --namespace ome -f values.yaml
+```
+
+Helm reports the upgrade, and the controller pods restart. Check the key that OME reads:
+
+```bash
+kubectl get configmap inferenceservice-config -n ome -o jsonpath='{.data.lifecycle}' | jq .kueuePodGroups
+```
+
+```output
+true
+```
+
+!!! warning "Running pods keep per-pod admission"
+    The setting applies to pods created after it is set. OME stamps the group when it creates a pod and rewrites no running one, so an Instance moves onto group admission when the next rollout replaces its pods, like a queue-label change in [Step 3](#step-3-charge-workloads-to-a-team).
+
+From then on, the pods of every queued multi-pod Instance carry the group:
+
+| Key | Kind | Value |
+| --- | --- | --- |
+| `kueue.x-k8s.io/pod-group-name` | Label | The group: the service, component, Instance index and [incarnation](../../concepts/omenative/instances.md#incarnation), bounded to the 63-character label limit. Kueue names the group's Workload after it. |
+| `kueue.x-k8s.io/pod-group-total-count` | Annotation | The Instance's pod count: the leader plus its workers. |
+| `kueue.x-k8s.io/pod-group-serving` | Annotation | `true`: an inference server runs until it's replaced, so Kueue never treats the group as finished, and admits a pod recreated into the group while the group's Workload stays admitted. |
+| `kueue.x-k8s.io/role-hash` | Annotation | The pod's runner name, such as `leader` or `worker`, so the group's Workload counts each role under its own name. |
+
+Only pods that keep the queue label are grouped: a component whose pods request no [listed accelerator](#budget-other-accelerators) loses the label, and the group with it.
+
+A group lasts exactly one build of its Instance, and OME ends it itself. Kueue keeps its pod finalizer, `kueue.x-k8s.io/managed`, on every pod of a group until a replacement pod joins the group or the group's Workload is deleted — and OME recreates a pod under its old name, so the replacement can't exist until the old pod is gone. Left there, the finalizer would hold a rebuilt or torn-down Instance forever, with the group's Workload keeping the quota. So on every pass, OME removes the finalizer from a group's pods that are being deleted, and when every pod of a group is terminating, deletes the group's Workload, which returns the quota at once instead of when Kueue's garbage collection reaches it. What that means:
+
+- A pod recreated into the same build rejoins its siblings' group, and Kueue admits it as the replacement without re-queueing the Instance.
+- A rebuilt Instance, from a [restart](../../concepts/omenative/instance-restart-policy.md) or an update attempt, has a new incarnation, so its new pods form a new group that queues for admission as one, while the old build's pods and Workload release their quota.
+- A teardown — a scale-down, or deleting the InferenceService — ends each Instance's group with its pods.
+
+OME releases only the groups it named, each Instance's own: a pod group that your pod template names itself, and any Workload that another controller owns, are left alone.
 
 ## Read usage up the tree
 
@@ -376,7 +436,7 @@ Any
 From then on, a pending `team-alpha` workload that fits the team's 16 no longer waits on the borrowed GPUs: Kueue evicts `team-beta`'s workloads — the queue holding more than its own `nominal` of 8 — until the pending pods fit, and admits them.
 
 !!! danger "Reclamation deletes running pods"
-    Kueue reclaims by evicting the borrower's pods, so `team-beta`'s serving on borrowed GPUs now stops whenever `team-alpha`'s pending pods need its share. Under a reclaiming owner, a `borrowingLimit` is capacity a team can lose at any moment: borrow only for work that tolerates it.
+    Kueue reclaims by evicting the borrower's pods, so `team-beta`'s serving on borrowed GPUs now stops whenever `team-alpha`'s pending pods need its share. By default each pod is its own Workload, so a reclaim can evict one worker out of a running multi-node Instance; with [`lifecycle.kueuePodGroups`](#admit-multi-pod-instances-whole), the whole Instance goes together. Under a reclaiming owner, a `borrowingLimit` is capacity a team can lose at any moment: borrow only for work that tolerates it.
 
 ## Change the tree
 
@@ -888,6 +948,7 @@ acceleratorquota.ome.io/team-beta unchanged (server dry run)
 `kubectl describe workloads -n ml-serving` shows why Kueue holds a pod. The usual causes:
 
 - The team's quota is in use, by its own pods or by a team that borrowed it. A borrower is evicted for the waiting pod only when the team [reclaims](#reclaim-borrowed-gpus).
+- Part of a multi-node Instance was admitted, and the rest stays gated. Per-pod admission, the default, can admit a gang piecewise on a nearly full budget. Turn on [`lifecycle.kueuePodGroups`](#admit-multi-pod-instances-whole): from the next rollout, Kueue admits each Instance whole or not at all.
 - The Workload reports `LocalQueue team-beta doesn't exist`. Add the namespace to `enrolledNamespaces`.
 - The namespace has been [removed from `enrolledNamespaces`](#remove-a-namespace-from-enrollment). A left-behind LocalQueue still resolves, so the Workload finds its queue, but no ClusterQueue selects the namespace any more, and nothing admits the pod. Enroll the namespace again, or stop labeling workloads there.
 - The pod requests a resource missing from its ClusterQueue, such as an RDMA device.
