@@ -195,7 +195,7 @@ For `llama-chat`, with `domain: example.com` and the chart's other values, `stat
 | A Kubernetes Ingress | `http://llama-chat.llama-demo.example.com:8080` |
 | HTTPRoutes | `http://llm.example.com/llama-demo/llama-chat/` |
 
-- With an Ingress, the port is the router's or the engine's Service port. Send requests to your ingress controller's port instead.
+- With an Ingress, the port is the router's or the engine's Service port, read from the Service itself. Until the port reads, `status.url` and `status.address` stay unset — OME never writes a guessed port, and the wait shows in the controller's log, not on `IngressReady`: see [When IngressReady is True](#when-ingressready-is-true). Send requests to your ingress controller's port instead.
 - With HTTPRoutes, `status.url` is the address on the primary Gateway. With more Gateways, `status.addresses` lists the address on each, as [Use multiple gateways](../../guides/networking/multiple-gateways.md) shows.
 - With HTTPRoutes, send requests to `status.url`. The routes don't serve the component URLs in `status.components`.
 
@@ -206,7 +206,7 @@ The InferenceService is `Ready` only when `IngressReady` is `True`, as [Status](
 | What OME creates | `IngressReady` is `True` when |
 | --- | --- |
 | The external Service | Always, with the reason `IngressDisabled`. |
-| A Kubernetes Ingress | OME has created the Ingress. It waits for the router, or the decoder when there's no router, or else the engine. It doesn't check your ingress controller. |
+| A Kubernetes Ingress | OME has created the Ingress and read the URL's port from the target Service — the router's, or the engine's when there's no router. Before the Ingress, it waits for the router, or the decoder when there's no router, or else the engine. It doesn't check your ingress controller. |
 | HTTPRoutes | Every component that backs a route — the engine, and a declared or [referenced](#referenced-replicas) router and decoder, never an encoder — is ready, or is an OMENative component with a serving Instance. Every Gateway on every HTTPRoute has accepted the route's current generation, with no `False` condition at that generation: see [Route edits and gateway acceptance](#route-edits-and-gateway-acceptance). The Gateway can reject the default BackendTrafficPolicy without changing `IngressReady`. |
 
 An encoder never joins the wait, with an Ingress or with HTTPRoutes: `IngressReady` follows the components that back routes, so on an InferenceService with `spec.encoder` it turns `True` — and `Ready` with it, when `EngineReady` is `True` too — while the encoder is still starting. Watch `EncoderReady`, which stays outside `Ready`, for the encoder itself: see [Status](../serving/inference-services.md#status) on the InferenceServices page.
@@ -219,7 +219,9 @@ When `IngressReady` is `False`, its reason and message say why:
 | `ParentStatusNotAvailable` | `engine HTTPRoute awaiting gateway programming`, `engine HTTPRoute awaiting gateway reprogramming`, or `Engine HttpRouteNotReady` | A Gateway hasn't reported on the route's current generation: OME just created the route, just [updated it](#route-edits-and-gateway-acceptance), or a Gateway's report is missing or names an older generation. |
 | The Gateway's reason, such as `NotAllowedByListeners` | `Engine`, then the Gateway's message | The Gateway reports a `False` condition at the route's current generation. |
 
-The messages name the component, the engine in these examples. [Troubleshooting](../../guides/networking/configure-ingress.md#troubleshooting) in Configure ingress says what to do.
+The HTTPRoute messages name the component, the engine in these examples. [Troubleshooting](../../guides/networking/configure-ingress.md#troubleshooting) in Configure ingress says what to do.
+
+With a Kubernetes Ingress, the wait for the target Service's port never shows on the condition. A pass that can't read the port — the Service is absent, or declares no port — ends with the error and retries, without recording the wait in the status: the Ingress can exist while `status.url` stays unset, and `IngressReady` keeps its previous reason, `ComponentNotReady` from before the Ingress on a new InferenceService. The controller's log carries the error, `fails to reconcile ingress: target service port:`, then the cause, such as `services "llama-chat-engine" not found` or `service llama-demo/llama-chat-engine declares no port`. Once the Service declares a port, the next pass writes `status.url` and `IngressReady` turns `True`.
 
 ### Route edits and gateway acceptance
 

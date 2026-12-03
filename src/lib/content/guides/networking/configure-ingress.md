@@ -389,7 +389,8 @@ If the controller's pods restart over and over, and their logs show `Failed to i
 
 ### The hostname is missing or wrong
 
-- With Kubernetes Ingress, `status.url` stays empty until OME creates the Ingress, once the component is ready.
+- With Kubernetes Ingress, `status.url` stays empty until OME creates the Ingress, once the component is ready, and then reads the URL's port from the target Service — the engine's here, or the router's when there is one.
+- If the Ingress exists while `status.url` stays empty, OME can't read the port from the target Service. Nothing records the wait in the status — `IngressReady` keeps its previous reason, usually `ComponentNotReady` — but the error is in the controller's log, read as in [OME doesn't create a route](#ome-doesnt-create-a-route): `fails to reconcile ingress: target service port:`, then the cause, such as `services "llama-3-2-1b-instruct-engine" not found` or `service llama-demo/llama-3-2-1b-instruct-engine declares no port`. OME retries until the Service declares a port — it never writes a guessed one. Check the Service with `kubectl get service llama-3-2-1b-instruct-engine -n llama-demo`.
 - A hostname under `svc.cluster.local` means that `domain` still has the chart's default. One under `example.com` that you didn't set means that `domain` is empty. Set `domain` as in Step 1.
 - An in-cluster hostname that ends in `.svc.cluster.local` on a cluster with a different DNS domain, such as the cluster-local address in the status or a pod's `OME_DECODER_ENDPOINT`, means that `clusterDomain` still has the chart's default. Set it to your cluster's domain: see [Configuration reference](#configuration-reference).
 - With Gateway API, a shared host without `llm.` means that `sharedHostPrefix` is empty, as in kustomize installs, or that the InferenceService's `ome.io/ingress-shared-host-prefix` annotation is empty.
@@ -399,7 +400,7 @@ If the controller's pods restart over and over, and their logs show `Failed to i
 ### Requests don't reach the service
 
 - Check that the hostname resolves to your Ingress controller or Gateway, or use `curl --resolve` as in Step 3.
-- With Kubernetes Ingress, `IngressReady` turns `True` as soon as OME creates the Ingress, whether or not your Ingress controller serves it. Check that `ingressGateway.className` names an IngressClass that `kubectl get ingressclass` lists, then read `kubectl describe ingress llama-3-2-1b-instruct -n llama-demo` and the Ingress controller's log.
+- With Kubernetes Ingress, `IngressReady` turns `True` once OME creates the Ingress and reads the target Service's port into `status.url`, whether or not your Ingress controller serves it. Check that `ingressGateway.className` names an IngressClass that `kubectl get ingressclass` lists, then read `kubectl describe ingress llama-3-2-1b-instruct -n llama-demo` and the Ingress controller's log.
 - With Gateway API, read the route's status with `kubectl describe httproute llama-3-2-1b-instruct -n llama-demo`. `NotAllowedByListeners` means that no listener of the Gateway allows routes from the InferenceService's namespace. Set the listener's `allowedRoutes.namespaces.from` to `All`, or to `Selector` with a selector that matches the namespace. `NoMatchingListenerHostname` means that no listener's hostname matches the route's.
 - With Gateway API, if `IngressReady` stays `False` with the reason `ParentStatusNotAvailable`, no Gateway has reported on the route. Check that `omeIngressGateway` names an existing Gateway as `<namespace>/<name>`.
 - With the shared host, requests must start with the path prefix, `/<namespace>/<name>/`. A request to `/v1/chat/completions` on the shared host matches no route.
