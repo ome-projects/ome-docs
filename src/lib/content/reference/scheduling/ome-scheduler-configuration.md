@@ -50,7 +50,7 @@ Each `scheduler.plugin.<name>` value sets the OMEGangPack plugin's `<name>` argu
 | `scheduler.plugin.podGroupTopologyKeyAnnotation` | string, not empty | `ome.io/topology-key` | The PodGroup annotation that names a gang's topology label. |
 | `scheduler.plugin.unsupportedPlacementGroupLabel` | string | `ome.io/placement-group` | The name of the label that keeps a gang `Pending`, as [PodGroups and labels](#labels-and-annotations) describes. An empty value turns this check off. |
 | `scheduler.plugin.podGroupSyncTimeoutSeconds` | integer, at least 1 | `30` | How long the scheduler waits at startup to load PodGroups. Without the PodGroup CRD, it starts after the wait, and picks up the CRD when you install it. |
-| `scheduler.plugin.gcIntervalSeconds` | integer, at least 1 | `60` | How often the plugin releases the pins of gangs whose pods all finished or were deleted, or whose PodGroup was deleted or re-created. |
+| `scheduler.plugin.gcIntervalSeconds` | integer, at least 1 | `60` | How often the plugin releases the pins of gangs whose pods all finished or were deleted, or whose PodGroup was deleted or re-created, and the expired holds of gangs that stopped retrying after a preemption. |
 
 ### Packing and preemption
 
@@ -62,7 +62,9 @@ Each `scheduler.plugin.<name>` value sets the OMEGangPack plugin's `<name>` argu
 | `scheduler.nodeResourcesFit.scoreWeight` | integer, at least 1 | `10` | The weight of the `NodeResourcesFit` score, which favors busy nodes. |
 | `scheduler.nodeResourcesFit.resources` | list | `cpu` and `memory`, weight `1` each | The resources that the `NodeResourcesFit` score weighs, each with a `name` and a `weight` of 1 to 100. A larger weight stops the scheduler from starting. [Pack by accelerator](../../guides/operate-ome/ome-scheduler.md#pack-by-accelerator) adds a GPU resource. |
 | `scheduler.disablePodTopologySpreadScore` | boolean | `true` | Turns off the `PodTopologySpread` score, whose spreading works against packing. Topology spread constraints with `whenUnsatisfiable: DoNotSchedule` still apply. |
-| `scheduler.disablePreemption` | boolean | `true` | Turns off kube-scheduler's `DefaultPreemption` plugin for this scheduler, so a gang that doesn't fit waits for capacity instead of evicting pods. The default scheduler still preempts for its own pods. |
+| `scheduler.disablePreemption` | boolean | `true` | Turns off kube-scheduler's `DefaultPreemption` plugin for this scheduler, which can evict pods without freeing a whole domain. A gang that doesn't fit then waits for capacity, or frees a whole domain itself when `scheduler.plugin.preemption.enabled` is on. The default scheduler still preempts for its own pods. |
+| `scheduler.plugin.preemption.enabled` | boolean | `false` | Gang preemption: a gang that fits in no domain may free one whole domain by evicting lower-priority work there, as [How it preempts for a gang](../../concepts/scheduling/ome-scheduler.md#how-it-preempts-for-a-gang) explains. It needs `scheduler.disablePreemption: true`, the default. While it's off, the chart leaves the plugin's `preemption` argument out, and the scheduler never evicts. |
+| `scheduler.plugin.preemption.maxInFlight` | integer, at least 1 | `1` | How many gangs may hold a domain that preemption is freeing at once, passed as `preemption.maxInFlight`. A gang that would preempt past the cap waits instead. |
 
 ### Metrics endpoint
 
@@ -111,6 +113,7 @@ Helm refuses to install or upgrade the release, and prints the message, when the
 | While `scheduler.omeControllerIntegration.enabled` is on, the topology annotation is `ome.io/topology-key`. | `scheduler.plugin.podGroupTopologyKeyAnnotation must be ome.io/topology-key when scheduler.omeControllerIntegration.enabled is true; disable OME controller integration for generic producers` |
 | With the PodDisruptionBudget on, `minAvailable` is below `scheduler.replicaCount`. | `scheduler.podDisruptionBudget.minAvailable must be less than scheduler.replicaCount so voluntary maintenance can make progress` |
 | A ServiceMonitor needs the metrics Service. | `scheduler.metrics.serviceMonitor.enabled requires scheduler.metrics.service.enabled — the ServiceMonitor selects the metrics Service` |
+| Gang preemption needs the built-in preemptor off. | `scheduler.plugin.preemption.enabled requires scheduler.disablePreemption: the built-in preemptor runs first and would evict single gang pods across domains` |
 
 The scheduler checks the label keys in `scheduler.plugin.topologyKey`, `scheduler.plugin.podGroupTopologyKeyAnnotation` and `scheduler.plugin.unsupportedPlacementGroupLabel` when it starts. Helm installs a release with a malformed key. The scheduler then exits with an error that names the argument, like `topologyKey "gpu clique" is not a valid node label key`. Its pods restart until you fix the value.
 
@@ -132,12 +135,20 @@ When the PodGroup CRD is installed, OME creates a PodGroup for each multi-pod [O
 
 ## Scheduling events
 
-When the scheduler places a pod, the pod gets a `Scheduled` event from `ome-scheduler`, or the name that you set in `scheduler.name`. When it can't, the pod gets `FailedScheduling` events whose message gives the reason. Next to kube-scheduler's own reasons, OMEGangPack gives these:
+When the scheduler places a pod, the pod gets a `Scheduled` event from `ome-scheduler`, or the name that you set in `scheduler.name`. When it can't, the pod gets `FailedScheduling` events whose message gives the reason. Next to kube-scheduler's own reasons, OMEGangPack gives these; the ones about preemption appear only when [`scheduler.plugin.preemption.enabled`](#packing-and-preemption) is on:
 
 | Reason | What it means |
 | --- | --- |
-| `no domain has room for gang {namespace}/{name}` | No domain has the capacity for the whole gang. The gang waits until one does. |
+| `no domain has room for gang {namespace}/{name}` | No domain has the capacity for the whole gang. The gang waits until one does, unless preemption frees one. With preemption on, what it did or why it didn't follows in the same message. |
 | `no domain has room for gang {namespace}/{name}: every fitting domain is reserved for a forming gang` | A domain has the capacity, but every domain that fits is reserved for a forming gang. The plugin wakes the gang's pods when a reservation drains or is released. |
+| `evicted {n} lower-priority pods ({units}) to free domain {domain} for gang {namespace}/{name}` | Preemption freed the domain for the gang. Each unit in the list is `gang {namespace}/{name}` or `pod {namespace}/{name}`, and the domain is held for the gang while their pods shut down. |
+| `holding domain {domain} for gang {namespace}/{name} while pods there shut down` | The domain fits the gang once the pods already shutting down there are gone, so preemption holds it without evicting anyone new. Also how a restarted scheduler resumes a hold it lost. |
+| `waiting for evicted pods to leave domain {domain}, held for gang {namespace}/{name}` | The gang's attempts while its held domain empties. The hold lasts up to the slowest evicted pod's termination grace plus the gang's permit timeout; after that, the gang plans afresh. |
+| `gang {namespace}/{name} does not preempt: its preemption policy is Never` | The gang's pod sets `preemptionPolicy: Never`, so the gang waits for capacity. |
+| `gang {namespace}/{name} waits: {n} preemptions are already in flight` | As many gangs as `scheduler.plugin.preemption.maxInFlight` allows already hold a domain preemption is freeing. `{n}` is that cap. |
+| `no domain can be freed for gang {namespace}/{name} by evicting lower-priority pods` | No domain fits the gang even with every lower-priority gang and gangless pod there gone. Equal- and higher-priority pods never count. |
+| `gang {namespace}/{name} already holds a domain` | The gang's own hold landed between this attempt's start and its preemption. The next attempt waits on the held domain. |
+| `domain {domain} was reserved by another gang` | Another gang reserved the chosen domain first. The gang retries. |
 | `PodGroup {namespace}/{name} not resolvable yet` | No PodGroup of that name exists in the pod's namespace. Create it, or fix the label. For OMENative pods, install the CRD and restart OME's manager, as [Opt in OMENative components](../../guides/operate-ome/ome-scheduler.md#opt-in-omenative-components) shows. |
 | `PodGroup {namespace}/{name} must declare ome.io/topology-key or the scheduler must configure topologyKey` | The gang has no topology label. Set the component's `topologyKey`, or `scheduler.plugin.topologyKey`. |
 | `waiting for all PodGroup member templates for {namespace}/{name}` | Fewer than `minMember` member pods exist. |
@@ -146,13 +157,15 @@ When the scheduler places a pod, the pod gets a `Scheduled` event from `ome-sche
 | `adopted domain {domain} cannot fit remaining gang members {namespace}/{name}` | The same, after a scheduler restart or failover. |
 | `pinned domain {domain} has no node feasible for gang member {namespace}/{name}` | No node in the gang's domain can run this member and leave room for the rest. |
 | `gang {namespace}/{name} already has members in multiple topology domains` | The gang's placed members span domains or unlabeled nodes, for example after node labels changed. Its other pods wait until the split ends. |
-| `node is reserved for a forming gang` | The node is in the domain of a forming gang. Standalone pods can use it once that gang's last member has a node, or the gang is released. |
+| `node is reserved for a forming gang` | The node is in the domain of a forming gang, or of one held for a gang while preemption frees it. Standalone pods can use it once that gang's last member has a node, or the gang is released. |
 | `gang reservation released after all candidate nodes were filtered` | Another filter rejected all the nodes the gang could use in its domain. The scheduler tries its other domains first: the gang's first veto in a domain, while another untried one has room, wakes the vetoed pod to retry, as the `domain_failed` trigger in [Metrics](#metrics) counts. Once every domain with room has failed, the gang's next attempt tries them all afresh. |
 | `gang {namespace}/{name} unwound after a member failed to schedule` | Another member of the pod's gang failed, so the scheduler tries the gang again. |
 | `PodGroup {namespace}/{name} must declare a positive minMember` | Set a positive `minMember` on the PodGroup. |
 | `partner placement groups are not supported` | Remove the `ome.io/placement-group` label from the pod and its PodGroup. |
 
 Nodes that the message counts as `didn't satisfy plugin(s) [OMEGangPack]` are outside the gang's domain, or can't run the member and leave room for the rest.
+
+When preemption evicts a pod, the scheduler first marks it with the `DisruptionTarget` condition, reason `PreemptionByScheduler` and message `{scheduler name}: preempting to free domain {domain} for gang {namespace}/{name}`, then deletes it under its UID, so a pod recreated under the same name is never deleted in its place. The evicted pod also gets a `Preempted` event: `Preempted by gang {namespace}/{name} to free domain {domain}`. An evicted gang's members that have no node yet are deleted too, and a member still waiting at the scheduler's Permit stage is rejected there instead.
 
 ## Metrics
 
@@ -163,8 +176,10 @@ Each replica serves kube-scheduler's standard metrics and OMEGangPack's metrics 
 | `ome_scheduler_gang_pin_total` | Counter | `result` | Domain decisions for gangs, by `result`, as the next table lists. A gang still waiting for a domain adds a `no_fit` or a `reserved` each time the scheduler tries one of its pods. |
 | `ome_scheduler_gang_gate_total` | Counter | `result` | Permit checks of gang members, by `result`: `wait` while the rest of the gang still needs nodes, and `admit` when a member completes the gang and lets it bind. |
 | `ome_scheduler_gang_activation_total` | Counter | `trigger` | Times the plugin sent pods back to the scheduling queue, by `trigger`, as the trigger table lists. A wake-up counts once, however many pods it moves. |
-| `ome_scheduler_gang_unwind_total` | Counter | None | Times the plugin released a gang's pin and rejected its members waiting at Permit, for example after a member failed to schedule. It also grows when a gang ends, its PodGroup is deleted or re-created, or its topology label changes, so it isn't a failure count on its own. |
-| `ome_scheduler_pinned_groups` | Gauge | None | Gangs pinned to a domain now, including gangs whose members all have nodes. |
+| `ome_scheduler_gang_unwind_total` | Counter | None | Times the plugin released a gang's pin and rejected its members waiting at Permit, for example after a member failed to schedule. It also grows when a gang ends, its PodGroup is deleted or re-created, its topology label changes, or a preemption hold expires, so it isn't a failure count on its own. |
+| `ome_scheduler_gang_preemption_total` | Counter | `result` | Preemption decisions for gangs, by `result`, as its own table below lists. It moves only when `scheduler.plugin.preemption.enabled` is on. |
+| `ome_scheduler_gang_preemption_evicted_pods_total` | Counter | None | Pods that gang preemption evicted. |
+| `ome_scheduler_pinned_groups` | Gauge | None | Gangs pinned to a domain now, including gangs whose members all have nodes and gangs holding a domain that preemption is freeing. |
 
 The `result` values of `ome_scheduler_gang_pin_total`:
 
@@ -183,9 +198,19 @@ The `trigger` values of `ome_scheduler_gang_activation_total`:
 | --- | --- |
 | `permit` | A gang member reached Permit, and the gang's other pods retry. A member with a required pod affinity to it, like a worker to its leader, can now place. |
 | `templates_complete` | A waiting gang reached `minMember` pods, and the members that parked while it was short retry. |
-| `reservation_released` | A forming gang's domain reservation drained, when its last member got a node, or was released. The plugin wakes every pod that a reservation parked: standalone pods that hit `node is reserved for a forming gang`, and gangs whose fitting domains were all reserved. |
+| `reservation_released` | A gang's domain reservation — a forming gang's, or a hold made by preemption — drained, when its last member got a node, or was released. The plugin wakes every pod that a reservation parked: standalone pods that hit `node is reserved for a forming gang`, and gangs whose fitting domains were all reserved. |
 | `podgroup_change` | The plugin's PodGroup informer stored a new or edited PodGroup, and the gang's members retry against it. This wakes a member that retried before the plugin saw the change, which would otherwise stay parked. |
 | `domain_failed` | Another filter rejected a pinned gang member on every node of its gang's domain, the gang's first veto in that domain, while another untried domain had room when the gang was pinned. The member retries after its backoff, and the retry plans around the domains that failed; without the wake-up, it would wait for the scheduler's periodic retry of unschedulable pods, since the rejecting filters raise no event for it. This wake-up moves only the vetoed member. A veto in the only untried domain that fit the gang, or in the domain its bound members keep it in, wakes nothing. |
+
+The `result` values of `ome_scheduler_gang_preemption_total`:
+
+| `result` | When the plugin counts it |
+| --- | --- |
+| `evicted` | It evicted lower-priority pods and held their domain for the gang. |
+| `held` | It held a domain without evicting anyone new: the domain fits the gang once the pods already shutting down there are gone, for example after the scheduler restarted mid-preemption. |
+| `in_flight_limit` | It refused a preemption because as many gangs as `scheduler.plugin.preemption.maxInFlight` allows already held a domain. |
+| `no_domain` | No domain fits the gang even with every lower-priority unit gone. |
+| `hold_expired` | A held domain still couldn't fit its gang when the hold's time was up, and the gang plans afresh. |
 
 ## Scheduler profile
 
@@ -237,7 +262,7 @@ profiles:
                 weight: 1
 ```
 
-`NodeResourcesFit` always uses the `MostAllocated` strategy, which favors busy nodes, where kube-scheduler's default, `LeastAllocated`, favors empty ones. kube-scheduler's other default plugins stay on, with their default weights. When a Helm upgrade changes this configuration, the Deployment replaces the scheduler's pods.
+`NodeResourcesFit` always uses the `MostAllocated` strategy, which favors busy nodes, where kube-scheduler's default, `LeastAllocated`, favors empty ones. kube-scheduler's other default plugins stay on, with their default weights. With `scheduler.plugin.preemption.enabled: true`, OMEGangPack's args gain a `preemption` block that carries `maxInFlight`. When a Helm upgrade changes this configuration, the Deployment replaces the scheduler's pods.
 
 [Alfred](../../concepts/scheduling/alfred.md) simulates the OME scheduler from a copy of this configuration, as [Write the scheduler configurations](../../guides/scheduling/set-up-scheduler-simulation.md#step-2-write-the-scheduler-configurations) shows.
 

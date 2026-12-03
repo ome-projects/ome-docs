@@ -41,7 +41,7 @@ customresourcedefinition.apiextensions.k8s.io/podgroups.scheduling.x-k8s.io crea
 
 A gang is the set of pods whose `scheduling.x-k8s.io/pod-group` label names the same PodGroup, and the PodGroup's `minMember` is the gang's size. An accelerator domain is the set of nodes that share one value of a topology label. The PodGroup's `ome.io/topology-key` annotation names the label, or the chart's [fallback](#set-a-fallback-topology-key) does. Gang members land only on nodes that carry the label.
 
-The scheduler waits until `minMember` members of a gang exist, and picks a domain with room for all of them. It counts room the way placement fills a node: each node takes as many members as its free resources fit, so small members can share one, and a required pod anti-affinity between members keeps them one per node. It holds that domain while the gang forms, and binds the members together once `minMember` of them have a node. A gang that fits in no domain waits until one has room, since the chart turns preemption off by default. [How it places a gang](../../concepts/scheduling/ome-scheduler.md#how-it-places-a-gang) explains the choice of domain, the hold and the timeout.
+The scheduler waits until `minMember` members of a gang exist, and picks a domain with room for all of them. It counts room the way placement fills a node: each node takes as many members as its free resources fit, so small members can share one, and a required pod anti-affinity between members keeps them one per node. It holds that domain while the gang forms, and binds the members together once `minMember` of them have a node. A gang that fits in no domain waits until one has room — or frees one by evicting lower-priority work, when you [turn on gang preemption](#turn-on-gang-preemption). [How it places a gang](../../concepts/scheduling/ome-scheduler.md#how-it-places-a-gang) explains the choice of domain, the hold and the timeout.
 
 ## Step 1: Install the chart
 
@@ -306,6 +306,26 @@ scheduler:
 
 A stuck gang holds its domain until its members' wait times out. The PodGroup's `scheduleTimeoutSeconds` sets that wait, and `scheduler.plugin.defaultPermitTimeoutSeconds`, 600 by default, applies when a PodGroup sets none. A shorter timeout frees a stuck gang's domain sooner. OME sets `scheduleTimeoutSeconds` on its own PodGroups, 600 seconds with the ome-resources chart's defaults: [Bound the gang schedule timeout](../../concepts/serving/gang-scheduling.md#bound-the-gang-schedule-timeout) shows how to change it.
 
+## Turn on gang preemption
+
+By default, the scheduler evicts nothing: a gang that fits in no domain stays `Pending` until one has room. Turn on `scheduler.plugin.preemption.enabled` to let a gang free one whole domain instead, by evicting the work there that ranks below it: every pod of a lower-priority gang, and lower-priority pods in no gang. [How it preempts for a gang](../../concepts/scheduling/ome-scheduler.md#how-it-preempts-for-a-gang) explains how the scheduler picks the domain and the units it evicts.
+
+```yaml title="values.yaml"
+scheduler:
+  plugin:
+    preemption:
+      enabled: true
+```
+
+Upgrade the release as [Tune packing](#tune-packing) shows. Leave `scheduler.disablePreemption` at its default, `true`: with it `false`, the upgrade fails with `scheduler.plugin.preemption.enabled requires scheduler.disablePreemption: the built-in preemptor runs first and would evict single gang pods across domains`.
+
+!!! warning "Preemption evicts running pods"
+    A preempting gang evicts every lower-priority pod it needs gone from the domain, whichever scheduler placed it, whole gangs included. Give workloads that must not be evicted a PriorityClass at or above your gangs'. Without PriorityClasses, every pod has equal priority, and preemption frees nothing.
+
+When a gang preempts, its pods' `FailedScheduling` events end in `evicted {n} lower-priority pods (...) to free domain {domain} for gang {namespace}/{name}`, and the evicted pods get `Preempted` events and shut down with their termination grace. The domain stays reserved for the gang meanwhile: its pods wait with `waiting for evicted pods to leave domain {domain}, held for gang {namespace}/{name}`, and other pods on the OME scheduler are kept out, with `node is reserved for a forming gang`. Once the evicted pods are gone, the gang binds there. A gang whose pods set `preemptionPolicy: Never` never preempts, and `scheduler.plugin.preemption.maxInFlight`, `1` by default, caps how many gangs may hold a domain this way at once.
+
+[OME scheduler configuration](../../reference/scheduling/ome-scheduler-configuration.md#scheduling-events) lists every preemption message, and its [Metrics](../../reference/scheduling/ome-scheduler-configuration.md#metrics) section the `ome_scheduler_gang_preemption_total` results that count the decisions.
+
 ## Metrics
 
 The scheduler serves `/metrics` over HTTPS on port 10259, to callers whose token may read it. On a Prometheus Operator stack, create a ServiceMonitor, and list the ServiceAccount that your Prometheus runs as, since Prometheus scrapes with that account's token:
@@ -337,7 +357,7 @@ The event's message gives the reason. These are the common ones:
 
 | Reason | What it means |
 | --- | --- |
-| `no domain has room for gang {namespace}/{name}` | No domain has room for the whole gang. The gang waits until one does. |
+| `no domain has room for gang {namespace}/{name}` | No domain has room for the whole gang. The gang waits until one does, unless [gang preemption](#turn-on-gang-preemption) can free one. |
 | `PodGroup {namespace}/{name} not resolvable yet` | The PodGroup that the pod's label names is missing from the pod's namespace. Create it or fix the label. For OMENative pods, see [Step 4](#opt-in-omenative-components). |
 | `PodGroup {namespace}/{name} must declare ome.io/topology-key or the scheduler must configure topologyKey` | The gang has no domain label. Set the component's `topologyKey`, or the chart's [fallback](#set-a-fallback-topology-key). |
 | `waiting for all PodGroup member templates for {namespace}/{name}` | Fewer than `minMember` member pods exist. [Create a gang's pods together](#step-2-run-a-demo-gang). |
