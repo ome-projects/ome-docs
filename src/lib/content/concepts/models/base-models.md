@@ -183,7 +183,7 @@ When you change the model or a node:
 | Change | What happens |
 | --- | --- |
 | `nodeSelector` or `nodeAffinity` | Nodes that stop matching delete their copy, and nodes that start matching download it. Since v1.3, nodes that still match keep their copy. On v1.2.2, they process the model again. |
-| The model's labels, an annotation whose key starts with `ome.io/repair`, or another `storage` field, such as `storageUri`, `path` or `key` | All matching nodes process the model again. Among annotations, only the `ome.io/repair` prefix counts: adding, changing or removing a [repair annotation](../../reference/api/labels-and-annotations.md#basemodel-annotations), such as `ome.io/repair-request: "1"`, requests the pass, and a change to any other annotation doesn't. A `downloadPolicy` change does this only for `hf://` models. Changing an `hf://` model's `storageUri` alone downloads over the old files by default, so [change `path` too](#change-the-hf-source). |
+| The model's labels, an annotation whose key starts with `ome.io/repair`, or another `storage` field, such as `storageUri`, `path` or `key` | All matching nodes process the model again. Among annotations, a change to one the agent doesn't act on requests nothing: adding, changing or removing a [repair annotation](../../reference/api/labels-and-annotations.md#basemodel-annotations), such as `ome.io/repair-request: "1"`, requests the pass, and `ome.io/artifact-residency: Evicted` makes the matching nodes [evict the model's weights](#evict-a-models-weights) instead. A `downloadPolicy` change does this only for `hf://` models. Changing an `hf://` model's `storageUri` alone downloads over the old files by default, so [change `path` too](#change-the-hf-source). |
 | `displayName`, `modelCapabilities` or other descriptive metadata | Nodes keep their copy as it is. |
 | A node's labels | Nothing, until you [restart the agent pod](../../guides/operate-ome/model-agent.md#a-node-never-gets-the-label) on that node. The new agent downloads models that now select the node, and keeps copies of models that no longer do. |
 
@@ -235,9 +235,10 @@ OME runs an InferenceService's serving pods only on nodes where the model's labe
 
 | State | Meaning |
 | --- | --- |
-| `In_Transit` | No node has the model `Ready` or `Failed` yet. Nodes are still downloading it, the model agent is off, or the model selects no node that runs the agent. |
+| `In_Transit` | No node has the model `Ready`, and a node is still processing it (`Updating`) — or no node reports it at all: the model agent is off, or the model selects no node that runs the agent. |
 | `Ready` | At least one node has the model ready. |
-| `Failed` | No node has the model ready, and at least one has failed. |
+| `Evicted` | A node [evicted the model's weights](#evict-a-models-weights), and no node has the model ready or is still processing it — even when another node has failed. |
+| `Failed` | At least one node has failed, no node has the model ready or is still processing it, and none has evicted its weights. |
 
 A model is `Ready` as soon as one node has it, so some serving pods can stay `Pending` while other nodes download it. If a model stays `In_Transit` or becomes `Failed`, see [Troubleshooting](../../guides/operate-ome/model-agent.md#troubleshooting) in the model agent guide, or in the [PVC guide](../../guides/deploy-models/serve-models-from-pvc.md#troubleshooting) for a `pvc://` model.
 
@@ -267,6 +268,70 @@ A `pvc://` model's fields do stay fresh. OME rewrites its whole status, and stam
 ### Disable a model
 
 To stop new use of a model, set `disabled: true` in its spec. The admission webhook then rejects new and changed InferenceServices that use it, with `model qwen2-5-7b-instruct is disabled`. OME also stops creating or updating their serving workloads, and records a `ModelReconcileError` event with `specified base model qwen2-5-7b-instruct is disabled`. Running pods keep running, and the weights stay on the nodes.
+
+### Evict a model's weights
+
+To free a model's space on the nodes without deleting the model, set the annotation `ome.io/artifact-residency: Evicted` on it. Unlike [deleting the model](#deleting-a-model), eviction keeps the BaseModel or ClusterBaseModel: its spec and [the metadata OME read from the files](#what-ome-learns-from-the-model) stay, so the model can get its weights back later.
+
+!!! danger "Eviction deletes weights that pods may be serving"
+    Eviction doesn't check for pods. The agent deletes the files that running serving pods read, and with no node labeled `Ready`, new pods can't schedule. Make sure no InferenceService serves the model first.
+
+Annotate the model — only the exact value `Evicted` requests eviction:
+
+```bash
+kubectl annotate clusterbasemodel qwen2-5-7b-instruct ome.io/artifact-residency=Evicted
+```
+
+```output
+clusterbasemodel.ome.io/qwen2-5-7b-instruct annotated
+```
+
+On every node the model selects, the agent then:
+
+1. Removes the model's [node label](#node-labels-and-status), and stops publishing `Ready` for the model anywhere while the annotation is set.
+2. Deletes the model's files, keeping every file that another model, in any namespace, still uses: a [shared copy](../../guides/operate-ome/shared-hf-artifacts.md) that other models still reference stays, and the eviction still completes.
+3. Writes the receipt: the model's entry in [the node's ConfigMap](../../guides/operate-ome/model-agent.md#step-3-check-where-a-model-is-ready) stays, with `status` turned to `Evicted`, and the receipt survives agent restarts. Deleting a model removes the entry; eviction keeps it.
+
+You don't have to wait for a download: a queued download never starts, and the agent cancels a running one, as [when you delete a model](#deleting-a-model). A node that starts matching the model later writes the receipt instead of downloading. The [`models.ome/reserve-model-artifact` label](../../guides/operate-ome/configure-model-artifact-retention.md#step-1-keep-a-models-files-with-modelsomereserve-model-artifact) doesn't keep the files: it protects them from deletion, not from the eviction you requested.
+
+Eviction frees the copies it can account for, and refuses the rest — the node keeps its files, its label and its entry, and the refusal shows only in the agent's log:
+
+- The model's current `storageUri` must be `hf://` or `oci://`. With any other source, such as `modelpack://` or `local://`, nothing is freed.
+- A node deletes files only when it holds them as a [shared Hugging Face copy](../../guides/operate-ome/shared-hf-artifacts.md) — `downloadPolicy: ReuseIfExists`, [OCI mirrors](../../guides/operate-ome/shared-hf-artifacts.md#share-oci-mirrors-of-hugging-face-snapshots) included. A node that holds nothing of the model yet just writes the receipt. But a node that holds a copy of the model's own, from the default `downloadPolicy`, `AlwaysDownload`, refuses, and the model stays `Ready` there.
+
+The model's `status.state` turns `Evicted` once no node reports it `Ready` or `Updating`: a node still cleaning up keeps it `In_Transit`, and a node that failed earlier doesn't mask the result, since `Evicted` wins over `Failed`. No event or metric reports an eviction — the annotation, the node labels, the receipts and `status.state` are the whole surface. Check the state:
+
+```bash
+kubectl get clusterbasemodel qwen2-5-7b-instruct \
+  -o 'custom-columns=STATE:.status.state,READY:.status.nodesReady[*],FAILED:.status.nodesFailed[*]'
+```
+
+```output
+STATE     READY    FAILED
+Evicted   <none>   <none>
+```
+
+Then check that the space was freed on the nodes — the label is gone, and the receipt is there:
+
+```bash
+kubectl get nodes -l models.ome.io/clusterbasemodel.qwen2-5-7b-instruct -o name
+```
+
+The command prints nothing: no node carries the model's label any more.
+
+```bash
+kubectl get configmap gpu-node-1 -n ome \
+  -o jsonpath='{.data.clusterbasemodel\.qwen2-5-7b-instruct}' | jq '{name, status}'
+```
+
+```output
+{
+  "name": "qwen2-5-7b-instruct",
+  "status": "Evicted"
+}
+```
+
+Nothing removes the annotation for you: the model stays evicted, with no downloads and no `Ready` reports, until you change it. While the annotation is set, an edit to the model's metadata, source or download settings makes a node abandon its eviction pass and start over against the current spec.
 
 ### Delete a model {#deleting-a-model}
 
