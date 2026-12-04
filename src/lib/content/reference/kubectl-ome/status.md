@@ -103,7 +103,7 @@ The CLI counts the pods labelled `ome.io/inferenceservice=<name>` in the service
 
 | Row | What it shows |
 | --- | --- |
-| Pod observation | How the pod read went, as `<state> count=<pods> truncated=<bool>`, followed by a reason when something went wrong. count is the number of pods read. |
+| Pod observation | How the pod read went, as `<state> count=<pods> truncated=<bool>`, followed by a reason when something went wrong. count is the number of pods read, at most the [limit](#observation-bounds) of 1,000. |
 | Event observation | How the Warning event read went, in the same form. count is the number of events kept. |
 | Pod targets skipped | Wide. Always `0` in this release. |
 | Event targets skip | Wide. How many counted pods the CLI didn't read events for, past the [limit](#observation-bounds) of 15. |
@@ -130,7 +130,7 @@ Pod observation and Event observation show one of these states:
 | `Partial` | The CLI read only part, or left pods out. |
 | `Unavailable` | The read failed. |
 
-`truncated=true` means the read stopped at a limit or failed partway. The reason is one of:
+`truncated=true` means the read stopped at a [limit](#observation-bounds) or failed partway. Stopping at a limit sets no reason, because no read failed: a service with more than 1,000 pods shows Pod observation as `Partial count=1000 truncated=true`, and its component rows count only the pods read. When a reason follows, it's one of:
 
 | Reason | Meaning |
 | --- | --- |
@@ -321,6 +321,7 @@ The command reads a bounded amount, so it answers quickly even for a large servi
 
 | Limit | What you see |
 | --- | --- |
+| The first 1,000 pods, in two pages of 500 | Pod observation is `Partial` with `truncated=true`, with no reason when nothing else went wrong, and the component rows count only the pods read. |
 | Events of the InferenceService and of at most 15 pods, with pods that aren't Ready or are being deleted first | Event observation is `Partial` with `truncated=true`, and Event targets skip counts the pods left out. |
 | 25 Warning events for each object, and 100 in the report | Event observation is `Partial` with `truncated=true`. |
 | 30 seconds for the whole command | No report, only `error: status read was cancelled or timed out`. |
