@@ -384,6 +384,8 @@ With the field set, OME deletes each such worker once more, with this value as i
 - The leader keeps its own grace, and so does a worker whose grace ends sooner anyway: one that shows a grace at or under the value, or has no more than the value of it left.
 - A single-pod Instance has no leader, so the field does nothing there.
 
+In a restart, the old pods' deletes are already bounded: OME deletes the old pods of a multi-pod Instance it rebuilds with the operator's `lifecycle.gangRestartGracePeriod` as their termination grace, `30s` with the ome-resources chart, because the rebuilt pods reuse their names. A pod whose own grace is no longer than that bound keeps its own, as does every pod when the setting is absent: see [What a restart does](../../concepts/omenative/instance-restart-policy.md#what-a-restart-does). The example below assumes pods deleted with their own 480 seconds, as in a rollout or a scale-down.
+
 How soon the workers stop depends on when their leader goes. The API server counts the shorter grace from the pod's first delete, and the kubelet counts it from the moment it learns of it. For an Instance whose pods are deleted together with 480 seconds of grace, under `leaderGoneGracePeriod: 30s`:
 
 - The leader's pod is gone after 5 seconds. OME shortens each worker's grace, its kubelet counts the 30 seconds from the moment it learns of it, and the workers are gone after about 36 seconds instead of 480.

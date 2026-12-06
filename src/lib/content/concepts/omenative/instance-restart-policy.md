@@ -139,6 +139,14 @@ The chart also sets `ome.controller.lifecycle.repairBatchSize`, to `10`: how man
 
 OME sets the Instance's phase to `Restarting`. It takes the pods out of the Service, deletes them once the Service stops routing to them, and creates them again on the same revision, one [incarnation](instances.md#incarnation) higher — unless a rollout moves the component's target revision while the repair runs: see [Changing the pod template mid-restart](#changing-the-pod-template-mid-restart). Once the new pods are ready and have passed the component's [minReadySeconds](../../guides/roll-out-changes/pace-rollouts-with-min-ready-seconds.md), the Instance is `Ready` again.
 
+When the Instance has more than one pod, the delete bounds each old pod's termination grace with the operator's `lifecycle.gangRestartGracePeriod`, which the ome-resources chart sets to `30s`. The restart has already taken the old pods out of traffic, and a gang that lost a member can't finish the requests it holds, so each pod's own `terminationGracePeriodSeconds` would only keep the rebuilt pods, which reuse their names, waiting. An old pod keeps its own grace when:
+
+- its own grace is no longer than the bound;
+- the Instance has one pod: the bound never applies to a single-pod restart;
+- the setting is absent. OME has no built-in value: without one, every old pod keeps its own grace.
+
+The setting is cluster-wide, in the `lifecycle` entry of the `inferenceservice-config` ConfigMap, which the chart writes from `ome.controller.lifecycle.gangRestartGracePeriod`. It takes a duration, and a fraction of a second counts as a whole second. It isn't a field of the component's `lifecycle` block: the component's [`leaderGoneGracePeriod`](../../guides/omenative/serve-a-multi-node-model.md#bound-worker-termination-once-the-leader-is-gone) is separate — it shortens a still-terminating worker once its Instance's leader pod is gone, however the Instance comes down, while this bound acts once, at the restart's deletes.
+
 The old pods' logs go with them. When a pod failed, the Instance's [`lastFailure`](instances.md#when-an-instance-fails) keeps its container, reason, exit code and time, even after the Instance is `Ready` again.
 
 A restart has until the Instance readiness timeout to get its new pods serving: the component's `lifecycle.instanceReadyTimeout`, or `30m` with the ome-resources chart. When the time runs out, or a new pod stays stuck past the stuck-pod grace period, the Instance becomes `Failed`. OME keeps a `Failed` Instance and its pods for you to inspect until you [reset it](../../guides/omenative/reset-failed-instances.md) or a new revision reaches it.
