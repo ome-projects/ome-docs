@@ -772,6 +772,51 @@ Keep the lease duration longer than the renew deadline, and the renew deadline l
 
 Also set the three together. When any one is empty, the chart passes none of the three timing flags — but it still passes `--leader-elect-release-on-cancel`, and the quota manager refuses to start, with `--leader-elect-release-on-cancel needs --leader-elect-lease-duration, --leader-elect-renew-deadline and --leader-elect-retry-period, because it checks the lease against the other two`: the release rule can't be checked against controller-runtime's own timing. That fallback timing — a 15-second lease, a 10-second renew deadline and a 2-second retry period, whose 5-second renewal requests a routine stall outlasts — comes back only with `releaseOnCancel: false` beside the empty value. Longer values slow the failover after a crash, since the standby waits out the lease duration, so raise them only as far as your API server needs. The OME controller manager times its leader election the same way: see [Lease timing](configure-the-controller.md#lease-timing).
 
+## Keep a drain from evicting both replicas
+
+The two replicas guard against a pod failing, not against maintenance. Nothing places them on separate nodes — the chart renders the pods' affinity only from `quotaManager.affinity`, empty by default — so both can land on one node, and a `kubectl drain` of it evicts them together. Until a pod is ready again, every create, update and delete of an AcceleratorQuota fails, because the webhook fails closed, and the leader's work — measuring capacity, writing every node's status, writing the Kueue objects — pauses with it.
+
+The chart ships a PodDisruptionBudget for the pods, off by default. Turn it on with `quotaManager.podDisruptionBudget.enabled`, keeping the other values in the file, and upgrade the release:
+
+```yaml title="quota-values.yaml"
+global:
+  hub: registry.example.com/ome
+quotaManager:
+  mode: workload
+  image:
+    tag: dev
+  podDisruptionBudget:
+    enabled: true
+  materialize:
+    enrolledNamespaces:
+      - ml-serving
+```
+
+```bash
+helm upgrade ome-quota-manager ./charts/ome-quota-manager \
+  --namespace ome -f quota-values.yaml
+```
+
+Helm reports the upgrade. The chart creates the PodDisruptionBudget `ome-quota-manager` in the release's namespace, selecting the Deployment's pods — and changes nothing else, so the pods don't restart. Check the budget:
+
+```bash
+kubectl get pdb ome-quota-manager -n ome
+```
+
+```output
+NAME                MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+ome-quota-manager   1               N/A               1                     30s
+```
+
+The budget's one setting, `quotaManager.podDisruptionBudget.minAvailable`, becomes its `minAvailable`: `1` by default, so a voluntary disruption can evict a pod only while another stays healthy. The drain above then moves the replicas one at a time: the first eviction goes through, and the second waits until the first pod is ready again on another node. One replica keeps serving the webhook throughout, so admission keeps answering — and when the drain evicts the leader, it releases the Lease on its way out and the standby takes over at its next poll, as [Tune the leader election](#tune-the-leader-election) describes.
+
+The budget bounds voluntary disruptions only: a crash or a lost node isn't an eviction. And it places nothing — `quotaManager.affinity` stays empty unless you set it, so the replicas can still share a node; the budget is what keeps that node's drain from taking them together. It also counts only ready pods, and sets no `unhealthyPodEvictionPolicy`, so Kubernetes' default, `IfHealthyBudget`, applies: while no pod is ready, as in the webhook-cert wedge under [`kubectl apply` fails with a webhook error](#kubectl-apply-fails-with-a-webhook-error), a drain can't evict the not-ready pods either.
+
+The budget is off by default because a single-replica install can't satisfy it: with `quotaManager.replicaCount: 1`, evicting the only pod would leave fewer ready pods than `minAvailable`, so its node's drain blocks for as long as the budget stands. Turn it on only while `replicaCount` is above 1.
+
+!!! warning "Keep `minAvailable` below `replicaCount`"
+    The chart doesn't check the two against each other: `minAvailable: 2` beside the default two replicas renders, and blocks every voluntary eviction, so a drain of either pod's node hangs, retrying the eviction, until you lower the value or raise `replicaCount`. The same deadlock holds whenever `minAvailable` reaches `replicaCount`.
+
 ## Metrics
 
 The quota manager serves Prometheus metrics on port 8080, at `/metrics`. OME's bundled Prometheus scrapes it when both releases are in `ome`: see [Collect metrics](metrics.md). For the Prometheus Operator, set `quotaManager.metrics.serviceMonitor.enabled: true`, and put the labels that your Prometheus selects in `quotaManager.metrics.serviceMonitor.additionalLabels`.
@@ -892,7 +937,7 @@ Who issues the certificate also decides how a broken cert heals: cert-manager re
 
 A denial names the node and the rule that the change breaks. A failure to call the webhook means that no quota manager pod is ready. The webhook fails closed, so every create, update and delete of an AcceleratorQuota fails until one is.
 
-`kubectl -n ome get pods` shows why the pods aren't ready. A cause outside the webhook, such as an image the nodes can't pull, you fix as usual, and admission returns with the first ready pod. But the webhook itself can be the cause: a pod reports ready only once its webhook serves, so when the webhook's certs are broken — the Secret `ome-quota-manager-webhook-cert` deleted, for example — no pod can become ready. Who [issues the certificate](#let-cert-manager-issue-the-webhook-certificate) decides whether that clears: cert-manager recreates a deleted Secret on its own, and the pods turn ready with it. By default, though, the quota manager updates the Secret and never creates it, so the wedge doesn't clear on its own.
+`kubectl -n ome get pods` shows why the pods aren't ready. A cause outside the webhook, such as an image the nodes can't pull, you fix as usual, and admission returns with the first ready pod. A node drain is one such cause: by default, nothing keeps the two replicas off one node, or a drain from evicting both at once — [Keep a drain from evicting both replicas](#keep-a-drain-from-evicting-both-replicas) covers the budget that prevents it. But the webhook itself can be the cause: a pod reports ready only once its webhook serves, so when the webhook's certs are broken — the Secret `ome-quota-manager-webhook-cert` deleted, for example — no pod can become ready. Who [issues the certificate](#let-cert-manager-issue-the-webhook-certificate) decides whether that clears: cert-manager recreates a deleted Secret on its own, and the pods turn ready with it. By default, though, the quota manager updates the Secret and never creates it, so the wedge doesn't clear on its own.
 
 To recover, disable the webhook: set `quotaManager.webhook.enabled` to `false`, keeping the other values in the file, and upgrade the release. The webhook gates only AcceleratorQuotas, so the wedge doesn't block the upgrade itself:
 
