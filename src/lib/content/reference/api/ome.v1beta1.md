@@ -2993,6 +2993,32 @@ Details provide additional information or metadata about the benchmark job.
 </tbody>
 </table>
 
+### `CanaryCapacityProgress` {#ome-io-v1beta1-CanaryCapacityProgress}
+
+Used by [`CanaryStatus`](#ome-io-v1beta1-CanaryStatus).
+
+CanaryCapacityProgress survives pod loss while a canary rolls out.
+
+<table class="doc-api-fields">
+<thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>lastReadyTime</code></td>
+<td><a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#time-v1-meta"><code>Time</code></a></td>
+<td>
+
+LastReadyTime is the latest time an instance first served its target version.
+
+</td></tr>
+<tr><td><code>servedInstances</code></td>
+<td><a href="#ome-io-v1beta1-[]sigs-k8s-io-ome-pkg-apis-ome-v1beta1-CanaryInstanceRange"><code>map[ComponentType][]CanaryInstanceRange</code></a></td>
+<td>
+
+ServedInstances groups consecutive indexes for each component into sorted ranges.
+
+</td></tr>
+</tbody>
+</table>
+
 ### `CanaryFailure` {#ome-io-v1beta1-CanaryFailure}
 
 Used by [`CanaryStatus`](#ome-io-v1beta1-CanaryStatus).
@@ -3006,9 +3032,10 @@ CanaryFailure is why and when a canary parked.
 <td><a href="#ome-io-v1beta1-CanaryFailureReason"><code>CanaryFailureReason</code></a></td>
 <td>
 
-Reason names the gate that gave up, or the write that stopped the unit.
+Reason names the gate that gave up, the crash loop that stopped the
+step, or the write that stopped the unit.
 
-Allowed values: `CapacityTimeout`, `AnalysisStalled`, `StableRevisionMissing`, `PhaseWritten`.
+Allowed values: `CapacityTimeout`, `AnalysisStalled`, `StableRevisionMissing`, `PhaseWritten`, `CrashLoop`.
 
 </td></tr>
 <tr><td><code>time</code></td>
@@ -3113,6 +3140,30 @@ CanaryForceMode is how a force replaces the old Instances.
 Underlying type: `string`.
 
 Allowed values: `Disruptive`.
+
+### `CanaryInstanceRange` {#ome-io-v1beta1-CanaryInstanceRange}
+
+CanaryInstanceRange includes every instance index from First through Last.
+
+<table class="doc-api-fields">
+<thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td><code>first</code> <span class="doc-api-required">Required</span></td>
+<td><code>int32</code></td>
+<td>
+
+
+
+</td></tr>
+<tr><td><code>last</code> <span class="doc-api-required">Required</span></td>
+<td><code>int32</code></td>
+<td>
+
+
+
+</td></tr>
+</tbody>
+</table>
 
 ### `CanaryStatus` {#ome-io-v1beta1-CanaryStatus}
 
@@ -3276,10 +3327,16 @@ Promotion=Analysis.
 <td><a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#time-v1-meta"><code>Time</code></a></td>
 <td>
 
-CapacityWaitSince is when the current step&#39;s capacity gate became unmet.
-The ready timeout is measured from here and never from the step&#39;s soak
-anchor, so a long soak cannot spend the capacity budget and a capacity
-dip cannot restart the soak. Cleared once the step&#39;s capacity is met.
+CapacityWaitSince is when the current wait for canary capacity began.
+The wait ends when the step has enough serving instances.
+
+</td></tr>
+<tr><td><code>capacityProgress</code></td>
+<td><a href="#ome-io-v1beta1-CanaryCapacityProgress"><code>CanaryCapacityProgress</code></a></td>
+<td>
+
+CapacityProgress records which instances have served the target versions
+of this canary. A replacement at the same index counts only once.
 
 </td></tr>
 <tr><td><code>stableSideShortSince</code></td>
@@ -3302,15 +3359,17 @@ a rollback, a start toward a new target.
 <td><a href="#ome-io-v1beta1-CanaryFailure"><code>CanaryFailure</code></a></td>
 <td>
 
-Failed records that the canary is parked at CurrentStep: the capacity
-gate stayed unmet past the ready timeout, analysis stayed inconclusive
-past the stall timeout, or a rollback found no stable revision to
-return to. While set the step machine does not run, the phase reads
-Failed and the stable revision keeps serving. A re-arm toward a new
-target clears any park. A rollback request clears a capacity-timeout
-or analysis park and drains the rejected revision; a park for a
-missing stable revision refuses the request and removes it, since the
-revert it asks for is the one that could not run.
+Failed records why the rollout stopped at CurrentStep and when it stopped.
+Each component&#39;s traffic status shows which revisions receive requests.
+Resume, push a new revision, or roll back if the stable revision is available.
+
+</td></tr>
+<tr><td><code>stepHold</code></td>
+<td><a href="#ome-io-v1beta1-RolloutHold"><code>RolloutHold</code></a></td>
+<td>
+
+StepHold names the replica budget and unavailable instances that prevent a canary step from starting.
+Since records when the step first saw the hold. A capacity timeout keeps the explanation.
 
 </td></tr>
 <tr><td><code>forced</code></td>
@@ -5537,11 +5596,9 @@ revision and scaling its pods down, to drain in-flight requests.
 <td><a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#duration-v1-meta"><code>Duration</code></a></td>
 <td>
 
-ReadyTimeout bounds how long a step&#39;s capacity gate may stay
-unsatisfied before the canary is marked Failed (stable keeps serving —
-no traffic has shifted). Unset falls back to the operator-configured
-default (the rollout block of the operator&#39;s ConfigMap); the
-ome.io/rollout-ready-timeout annotation still overrides both.
+ReadyTimeout bounds the wait for another instance to first serve the new version.
+The operator&#39;s rollout configuration supplies the default.
+The ome.io/rollout-ready-timeout annotation overrides both.
 
 </td></tr>
 </tbody>
@@ -5933,15 +5990,14 @@ value is the effective InferenceService or runtime component setting.
 <td><code>string</code></td>
 <td>
 
-PairingProtocol is the engine/decoder wire-compatibility token. It is
-folded into the revision hash (a change mints a new revision) and
-stamped as the ome.io/pairing-protocol label on rendered pods; nil pairs
-with anything. Only engine, decoder and encoder replicas pair on it; a
-change on any replica still mints a new revision. On a projected
-replica the InferenceService controller copies
-spec.rollout.pairingProtocol onto the engine, decoder and encoder
-replicas and never onto the router, which must not re-roll on a
-protocol change.
+PairingProtocol sets the ome.io/pairing-protocol pod label. An unset token pairs with any protocol.
+Changing the token changes the revision hash and rolls the pods.
+
+A service copies spec.rollout.pairingProtocol onto the engine, decoder and encoder replicas it creates.
+The router does not pair. On a referenced replica that pairs, the service writes only a named protocol.
+
+On release the service clears the partition, pause, pause mode and rollback target.
+The replica keeps its protocol and running pods. Its owner may then change or clear the protocol.
 
 Maximum length: `63`. Pattern: `^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$`.
 
@@ -6009,29 +6065,19 @@ fails to render, the stored block is kept as the last known good one.
 <td><code>bool</code></td>
 <td>
 
-Paused, when true, stops the InferenceReplica controller from
-initiating fleet changes: Update, Create, and Migration
-operations are neither started nor advanced. The component&#39;s
-RestartPolicy keeps repairing existing Instances at their current
-revision unless PauseMode is Freeze. In-flight operations resume
-on unpause.
+Paused holds scale-up, new migrations and the next rollout batch. Pods may still
+start on either side of a prefill and decode batch already under way. An operation
+in progress can finish its current step. Scale-down can still release capacity.
 
 </td></tr>
 <tr><td><code>pauseMode</code></td>
 <td><a href="#ome-io-v1beta1-PauseMode"><code>PauseMode</code></a></td>
 <td>
 
-PauseMode selects how much of the lifecycle Paused suspends.
-Only meaningful while Paused is true.
-  - &#34;Recover&#34; (default when empty): fleet changes are suspended;
-    the RestartPolicy continues to repair existing Instances at
-    the revision they already run.
-  - &#34;Freeze&#34;: every lifecycle operation is suspended, including
-    Instance repair. Only kubelet-level container restarts and
-    deliberate replica reduction (scale-down) remain active.
-Status stays truthful in every depth: a Ready Instance whose pods
-are all gone (and whose RestartPolicy will not repair it) is
-demoted to Pending without running any recovery operation.
+PauseMode controls repairs while Paused is true. Recover, the default,
+allows the RestartPolicy to repair Instances at their running revision.
+Freeze holds new repairs and lets each repair in progress finish its step.
+Both modes report an Instance as Pending when all its pods are gone and no repair will run.
 
 Allowed values: `Recover`, `Freeze`.
 
@@ -6510,10 +6556,11 @@ Since v1.3.
 TTLSecondsAfterCreation limits how long this InferenceService lives.
 Once that many seconds have passed since its creationTimestamp, the
 controller deletes it, and garbage collection removes everything it
-owns. Unset means it lives until deleted. The deadline is computed from
-creationTimestamp on every reconcile, so changing or clearing the field
-moves or cancels it. Placement member copies ignore it; the source
-InferenceService&#39;s TTL governs them.
+owns. The API requires at least 1 second. A lifetime above 9,223,372,036
+seconds never expires. An unset, zero or negative value also has no
+deadline. Changing or clearing the field moves or cancels the deadline
+measured from creationTimestamp. Placement member copies follow the
+source InferenceService&#39;s lifetime.
 
 Minimum: `1`.
 
@@ -11306,7 +11353,7 @@ Absent leaves the step manual/timed/immediate per Pause.
 
 ### `RolloutHold` {#ome-io-v1beta1-RolloutHold}
 
-Used by [`InferenceReplicaStatus`](#ome-io-v1beta1-InferenceReplicaStatus), [`LifecycleStatus`](#ome-io-v1beta1-LifecycleStatus).
+Used by [`CanaryStatus`](#ome-io-v1beta1-CanaryStatus), [`InferenceReplicaStatus`](#ome-io-v1beta1-InferenceReplicaStatus), [`LifecycleStatus`](#ome-io-v1beta1-LifecycleStatus).
 
 RolloutHold records the most recent reason a per-Instance Update was
 denied for a Component — the detail behind &#34;why has this rollout not
@@ -11825,6 +11872,14 @@ StableRevision is the Component&#39;s last promoted revision hash at run
 open. It is preserved across retargets and is the exact rollback target.
 
 </td></tr>
+<tr><td><code>startsBeforeRun</code></td>
+<td><code>int32</code></td>
+<td>
+
+StartsBeforeRun counts the Instances already on the target when this group&#39;s target changed.
+For an unchanged member it also counts attempts its previous rollout already started.
+
+</td></tr>
 </tbody>
 </table>
 
@@ -12061,18 +12116,20 @@ RoutingCapacityMode selects how endpoint capacity participates in routing.
 
 Underlying type: `string`.
 
-Allowed values: `Ceiling`, `Reported`.
+Allowed values: `Ceiling`, `Reported`, `StaticWeights`.
 
 ### `RoutingCapacitySpec` {#ome-io-v1beta1-RoutingCapacitySpec}
 
 Used by [`RoutingSpec`](#ome-io-v1beta1-RoutingSpec).
 
 RoutingCapacitySpec configures polling each serving home for its current
-servable capacity.
+servable capacity, or selects StaticWeights, which polls nothing.
 
 Validation: disabled must not be combined with capacity configuration fields.
 
 Validation: an enabled capacity poll must specify path, method, format, period, timeout, samples, quorum, and maxAge.
+
+Validation: StaticWeights polls no endpoint and must not be combined with capacity poll fields.
 
 Validation: period must be positive.
 
@@ -12091,12 +12148,16 @@ Validation: quorum must not exceed samples.
 <td><a href="#ome-io-v1beta1-RoutingCapacityMode"><code>RoutingCapacityMode</code></a></td>
 <td>
 
-Mode selects a replica ceiling or an authoritative reported weight.
+Mode selects a replica ceiling, an authoritative reported weight, or a
+static weight from each cluster&#39;s guaranteed replicas.
 Unset preserves Ceiling. In Reported mode a home&#39;s accepted report is its
 capacity in replicas, neither capped by its replica count nor scaled by
 its capacity factor. A positive report applies only while placement
 status shows a ready replica in that cluster. A home without an applied
-report keeps its replica-based weight.
+report keeps its replica-based weight. In StaticWeights mode a cluster
+weighs its guaranteed replicas, the sum of its engine and decoder shares
+of maxReplicas, times its capacity factor while placement status shows a
+ready replica there. StaticWeights sets no poll fields.
 
 </td></tr>
 <tr><td><code>disabled</code></td>
@@ -13449,6 +13510,20 @@ received and found non-binding.
 Minimum: `0`.
 
 </td></tr>
+<tr><td><code>guaranteedReplicas</code></td>
+<td><code>int32</code></td>
+<td>
+
+GuaranteedReplicas is the cluster&#39;s guaranteed replica count in
+StaticWeights mode: the sum of its engine and decoder shares of
+maxReplicas, zero when either gets none there. Weight is
+proportional to GuaranteedReplicas * Factor while Ready is positive.
+Unset in the other modes and on an entry that fell back to its replica
+count.
+
+Minimum: `0`.
+
+</td></tr>
 <tr><td><code>fallbackReason</code></td>
 <td><code>string</code></td>
 <td>
@@ -13841,8 +13916,9 @@ consumer can read the routing intent without reading the ISVC.
 CapacityMode identifies the capacity authority, even for an empty table.
 In Reported mode a table in which any entry carries a reported weight is
 published at once, and an earlier positive plan never replaces it. A table
-without one follows the same retained-positive rules as Ceiling. Unset
-means Ceiling.
+without one follows the same retained-positive rules as Ceiling. In
+StaticWeights mode each entry weighs its GuaranteedReplicas, and the table
+follows the Ceiling publication rules. Unset means Ceiling.
 
 </td></tr>
 <tr><td><code>entries</code></td>
