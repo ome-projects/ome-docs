@@ -321,6 +321,32 @@ Only a move between two tokens is kept. A retarget that keeps the attempt's toke
 
 An Instance that's already moving finishes with the strategy it started with, which its [`operation.strategy`](../omenative/instances.md#operations) records. Every other Instance uses the new strategy when it next moves, including one that `InPlaceOnly` refused or whose update failed. Changing the strategy doesn't reset the revision's retries.
 
+## Observe an update
+
+Every update announces when it reaches an Instance and when it finishes, with a pair of Normal events on the InferenceService — the grep handles for a rollout's per-Instance progress. An [in-place update](#in-place-updates) records `InPlaceUpdateStarted` and `InPlaceUpdateCompleted`. Every update that replaces pods records `RecreateUpdateStarted` and `RecreateUpdateCompleted`, under `SurgeThenDrain` and `RecreatePod` alike, and the message names the path the update takes:
+
+- A [SurgeThenDrain](#surgethendrain) update of a single-pod Instance starts with `surge to revision … (newOrdinal=1)` when the Instance enters the surge — `newOrdinal` is the ordinal the new pod takes, the Instance's other one — and completes with `surge to revision … complete (activeOrdinal=1)` when the new pod promotes, once the old pod is gone.
+- For a leader and its workers, the update starts with `gang surge to revision … (surge-index=2)` when OME claims the replacement Instance's [index](../omenative/instances.md#index), before its pods exist, and completes with `gang surge complete: instance 2 promoted to revision …` once the replacement serves alone and the old Instance's record is removed. Both messages key on the old index, and the completion names the index the Instance serves under from now on.
+- A recreate — `RecreatePod`, or an in-place strategy [recreating the pods](#in-place-updates) — starts with `recreate (revision … -> …, incarnation=2)` when the attempt opens, before the old pods drain: the parenthesis names the old and new revisions and the new [incarnation](../omenative/instances.md#incarnation). For an Instance with no running revision on record, it reads `rebuild of a set that never served -> …` instead, or `rebuild after a failed create -> …` for an Instance that was never `Ready`. The update completes with `recreate to revision … complete` when the rebuilt set promotes.
+- An in-place update starts with `in-place update to revision …` when the patch attempt opens, and completes with `in-place update to revision … complete` when the Instance promotes to `Ready`, every pod back in rotation with its new images confirmed running.
+
+Each message starts with the Instance's key, such as `OMENative component=engine instance=0`. OME records the started event once, on the pass that opens the update, before it touches a pod; a pass that resumes the open update repeats nothing.
+
+After an image change to [the example's engine](#the-four-strategies), whose two Instances update in place, list the Instances the update has finished:
+
+```bash
+kubectl get events -n llama-demo --field-selector reason=InPlaceUpdateCompleted \
+  -o custom-columns=TYPE:.type,MESSAGE:.message
+```
+
+```output
+TYPE     MESSAGE
+Normal   OMENative component=engine instance=0 in-place update to revision llama-3-2-3b-instruct-engine-7b4c2e19 complete
+Normal   OMENative component=engine instance=1 in-place update to revision llama-3-2-3b-instruct-engine-7b4c2e19 complete
+```
+
+A started event with no completed one is an update still in flight, or one that never finished: a failed attempt reports through `InstanceFailed` and [the holds](#when-a-rollout-doesnt-move), and a surge that a further change ended records [`SurgeAbandoned` or `GangSurgeAbandoned`](#changing-the-pod-template-mid-surge) instead. A [restart or repair](../omenative/instance-restart-policy.md#observe-a-restart) isn't an update: it announces itself with `RestartTriggered` and `RestartCompleted`.
+
 ## Next steps
 
 - [Instances](../omenative/instances.md): pod names, indices, and the phases an update moves an Instance through.
