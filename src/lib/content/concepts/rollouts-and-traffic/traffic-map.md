@@ -117,7 +117,7 @@ Each entry is a home of the InferenceService: a workload cluster that has admitt
 
 The map leaves out `allocated` and `ready` when they're 0. [`TrafficMapEntry`](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-TrafficMapEntry) in the API reference describes every field.
 
-With capacity polling in [Reported mode](../../guides/multi-cluster/tune-routing-capacity-polling.md#reported-mode), `spec.capacityMode` is `Reported`; unset means `Ceiling`. The mode binds the publisher too: a table in which any entry carries a `reportedWeight` is published at once, and the gateway's earlier weights never replace it, so a cluster that reports 0 loses its traffic right away. Without one, the publisher follows the same rules as in `Ceiling` mode, where it can keep the gateway's last positive weights while an all-zero table can still be the control plane's own replica counts lagging behind.
+With capacity polling in [Reported mode](../../guides/multi-cluster/tune-routing-capacity-polling.md#reported-mode), `spec.capacityMode` is `Reported`; unset means `Ceiling`. The mode binds the publisher too: a table in which any entry carries a `reportedWeight` is published at once, and the gateway's earlier weights never replace it, so a cluster that reports 0 loses its traffic right away. Without one, the publisher follows the same rules as in `Ceiling` mode, where [a fallback-capable publisher can keep the gateway's last positive weights](#publicationfallback) while an all-zero table can still be the control plane's own replica counts lagging behind.
 
 Treat the map as read-only: OME undoes a hand edit right away.
 
@@ -436,9 +436,7 @@ The chart ships `observationGrace` empty, which is no grace: on a default instal
 
 ## Conditions
 
-`Routable`, `OverrideActive` and `CapacityFallback` describe the table. `Published` says whether the publisher has written it to the gateway.
-
-`kubectl describe` also shows `PublicationFallback`, which is `False` with reason `Unsupported` after the built-in publisher publishes successfully. It's `Unknown` while a publish is under way or failing. When `Published` has reason `Withdrawn`, `Unpublished` or `Finalizing`, `PublicationFallback` is `False` with one of those reasons too.
+`Routable`, `OverrideActive` and `CapacityFallback` describe the table. `Published` says whether the publisher has written it to the gateway, and [`PublicationFallback`](#publicationfallback) whether the publisher serves a retained plan in its place.
 
 ### Routable
 
@@ -488,7 +486,9 @@ The built-in publisher writes the table into an HTTPRoute, by default `llama-cha
 | Status | Reason | What it means |
 | --- | --- | --- |
 | `True` | `Published` | The publisher wrote the current table. |
-| `False` | `Transitioning` | The publisher is writing the current table. |
+| `False` | `Transitioning` | The publisher is writing the current table — or the retained plan, when [fallback](#publicationfallback) engages. |
+| `False` | `PublicationFallback` | A fallback-capable publisher applied its retained last positive plan in place of the current table, which gives no cluster a positive weight: the gateway serves the retained plan, and [`PublicationFallback`](#publicationfallback) is `True` with reason `LastPositiveRetained`. The built-in publisher never sets it. |
+| `False` | `EligibilityUnknown` | A fallback-capable publisher asks to retain its plan, but a lagging status can't tell a lost placement from one still being written: the route doesn't change, and the publisher retries. [`PublicationFallback`](#publicationfallback) is `Unknown` with the same reason. |
 | `False` | `Withdrawn` | One of `globalGateway`, `backendPort` or the InferenceService's global hostname is missing, so the publisher deleted its route. See [Withdrawn](../../guides/multi-cluster/publish-a-global-endpoint.md#published-is-false-with-reason-withdrawn). |
 | `False` | `InvalidPlan` | The table can't become a route, for example because it has more than 16 entries. See [InvalidPlan](../../guides/multi-cluster/publish-a-global-endpoint.md#published-is-false-with-reason-invalidplan). |
 | `False` | `InvalidOptions` | `spec.routing.publisher.options` sets options, and the built-in publisher takes none. |
@@ -503,6 +503,25 @@ The built-in publisher writes the table into an HTTPRoute, by default `llama-cha
 | `False` | `UnpublishFailed` | OME doesn't set this reason. When removing the route fails, `Published` stays `Finalizing`, and the manager logs `TrafficMap publisher finalization failed` and retries. |
 
 When publishing fails, the route from the last success stays, and `status.gatewayRef` still names it. The condition's message is generic. The error is in the manager's log, on a line that reads `TrafficMap publisher reconciliation failed`. The publisher retries on its own.
+
+### PublicationFallback
+
+`kubectl describe` also shows `PublicationFallback` — [the columns above](#read-a-trafficmap) leave it out. It's abnormal-true: `True` means the publisher has applied a retained positive plan instead of the current table. Retaining plans is a capability a publisher opts into, and the built-in publisher doesn't retain them, so with it the condition is `False` with reason `Unsupported` after every successful publish. An external fallback-capable publisher — `ome.multicluster.config.routing.publisher.name` selects one — keeps the last positive plan it fully applied, and, when its plan asks to, serves it in place of a current table that gives no cluster a positive weight.
+
+The publisher replays the retained plan only against a definitive loss, read from fresh status: [`Routable`](#routable) is `False` with reason `NotPlaced` on a `Single` service that lost its cluster, `NoAddressableHome` while ready replicas have no address, or `AllHomesUnready` when the publisher's plan opts into replaying through that verdict — unready homes can be a real outage, so no plan replays through it by default. It never replays for `TrafficDrain`, `NoRoutableCapacity` or `AllHomesProbeFailed`, never while the InferenceService has drains — even drains that hold nothing — and never over a `Reported`-mode table [in which an entry carries a current report](#read-a-trafficmap). The retained plan must also still fit: captured for this InferenceService spec, compatible with the current plan by the publisher's own digest, and its targets matching the recorded claims. Under the all-homes-unready opt-in, a plan from an earlier spec and a current claim set that's a subset, with every omitted retained target at weight 0, fit too.
+
+| Status | Reason | What it means |
+| --- | --- | --- |
+| `True` | `LastPositiveRetained` | The publisher applied its retained plan in place of the current table. `Published` is `False` with reason `PublicationFallback`. |
+| `False` | `Unsupported` | The publisher doesn't retain plans. With the built-in publisher, this follows every successful publish. |
+| `False` | `CurrentPlanApplied` | A fallback-capable publisher applied the current table, which gives a cluster a positive weight, and retained it as the new last positive plan. |
+| `False` | `ApplyCurrent` | A fallback-capable publisher applied a current table with no positive weight — its plan chose to, or the fallback didn't engage — and dropped the retained plan. |
+| `False` | `Withdrawn`, `Unpublished` or `Finalizing` | The publication is withdrawn, unpublished or finalizing. `Published` has one of the same reasons, not always the matching one. |
+| `Unknown` | `Transitioning` | The publisher is writing the current table, or the retained plan. |
+| `Unknown` | `EligibilityUnknown` | The publisher asks to retain, but a status that lags — the InferenceService's behind its spec, or the map's conditions behind its generation — can't tell a lost placement from one still being written. `Published` is `False` with the same reason, and the publisher retries. |
+| `Unknown` | A `Published` failure reason | A publish is failing or rejected, and the condition carries the same reason as [`Published`](#published), such as `ApplyFailed`. |
+
+While the condition is `True`, the gateway serves the retained plan — the targets and weights in [`status.publisher.lastPositive`](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-TrafficMapPublisherLastPositive) — and not the current table. The route isn't stale by accident: `status.published` is `false`, and `status.observedTrafficMapGeneration` holds the generation the retained plan was applied at, so [the staleness checks](#staleness-checks) keep showing the publisher behind the map while the state stands. The [`ome_trafficmap_publication_fallback` gauge](../../guides/operate-ome/metrics.md#watch-the-trafficmap-in-the-controllers-metrics) reads `1` exactly while it does. The state ends when the publisher applies a current plan again — the table gets a positive weight back, or the fallback stops applying and the current table publishes as it is — or when the publication is withdrawn or unpublished.
 
 ## Staleness checks
 
