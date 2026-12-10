@@ -275,7 +275,7 @@ REPLICAS   READY   SERVING   REVISION
 
 `rolloutHold` names one of these gates:
 
-- `Plan` waits for the rollout group to settle on a valid plan.
+- `Plan` waits for the rollout group to settle on a valid plan. It also holds a grouped component right after you change the InferenceService, while the component's InferenceReplica still carries the spec OME wrote from an earlier generation of the service. The reason names both generations: `the service changed (generation 7) and this replica still holds the spec written for generation 6: no update starts until the service controller writes the changed spec to this replica (if this hold stays, look at the service's conditions and events)`. This hold doesn't mean the plan is invalid, and it needs no action: the spec in hand may be one your edit already replaced, so OME starts no update toward it, and the hold ends when OME next writes the InferenceReplica, since every write stamps the service's generation in the replica's [`ome.io/parent-generation` annotation](../../reference/api/labels-and-annotations.md#inferencereplica-annotations). A hold that stays means that write isn't landing, so look at the InferenceService's conditions and events.
 - `Pairing` keeps a compatible engine and decoder pair serving while the pairing protocol changes.
 - `Ratio` keeps the ratio between the components within tolerance.
 - `Sequential` waits for another component's turn or soak.
