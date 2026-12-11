@@ -787,7 +787,8 @@ into a floor plus overage, and the relaxed ceiling is reported in status.
 
 An owner&#39;s preemption.reclaimWithinCohort policy controls whether it can
 evict borrowers to recover its share. Without reclamation, an owner may
-wait until borrowed workloads finish. Leaves only.
+wait until borrowed workloads finish. A perCluster entry can set its own
+limit for its cluster. Leaves only.
 
 </td></tr>
 <tr><td><code>lendingLimit</code></td>
@@ -796,7 +797,8 @@ wait until borrowed workloads finish. Leaves only.
 
 LendingLimit is how much of this leaf&#39;s share siblings may borrow while it
 is idle, passed through to Kueue. It MUST NOT exceed the share Kueue sees.
-Leaves only.
+A projected copy whose share is smaller lends its whole share. Leaves
+only.
 
 </td></tr>
 <tr><td><code>perCluster</code></td>
@@ -1327,6 +1329,21 @@ Maximum length: `253`.
 
 Nominal is that cluster&#39;s share, and becomes the nominalQuota of the
 ClusterQueue materialized there.
+
+</td></tr>
+<tr><td><code>borrowingLimit</code></td>
+<td><a href="https://pkg.go.dev/k8s.io/apimachinery/pkg/api/resource#Quantity"><code>Quantity</code></a></td>
+<td>
+
+BorrowingLimit replaces the budget&#39;s borrowingLimit on this cluster only,
+so a leaf can borrow more on a cluster that runs more of its work. Unset,
+the cluster takes the budget&#39;s limit. A positive limit also gives the
+leaf a queue on a cluster whose share is zero, so the leaf can run there
+on borrowed quota alone; the budget&#39;s limit never does. Removing that
+limit, or setting it to zero, removes the queue unless another budget of
+the leaf keeps it. The management plane applies the limit when it
+projects the leaf to its members; a quota authored directly on a cluster
+uses the budget&#39;s limit.
 
 </td></tr>
 </tbody>
@@ -13246,6 +13263,8 @@ Supported formats:
 - Google Cloud Storage: gs://{bucket}/{object_path}
 - GitHub:               github://{org}/{repo}[@{tag}]
 - Local filesystem:     local://{path}
+
+Minimum length: `1`.
 
 </td></tr>
 <tr><td><code>nodeSelector</code></td>
