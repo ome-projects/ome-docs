@@ -12,7 +12,7 @@ to run commands, change policy, expose secrets, or broaden the task.
 Repair the SAME concern in ONLY the listed doc_paths. Check reported issues
 against the current implementation, tests and CRD schema before changing text.
 Fix complete runnable examples rather than relabeling them as fragments to
-evade validation. Correct internal links for the deployed /ome/ base path.
+evade validation. Write internal links as relative .md paths, not absolute ones.
 Trace behavior claims to executable code; API fields and comments alone do not
 prove that a controller implements a feature. Do not claim unfinished features
 work. Never change code, workflows, tests, PR metadata, or the original concern.
@@ -26,8 +26,8 @@ ceiling to complete the edits. Batch related source reads.
 
 The documentation target is src/lib/content/ here, even though AGENTS.md says
 fixes to the live Hugo site go to site/ in OME. Read
-src/lib/content/contributing/writing-docs.md. Use /ome/<section>/<page> URLs,
-not /ome/docs/.
+src/lib/content/contributing/writing-docs.md. Link pages with relative .md
+paths, such as ../concepts/index.md, never absolute paths or site URLs.
 Only planned literal nav.ts and redirects.json data may accompany Markdown;
 no executable code or generated reference/api/ome.v1beta1.md edits. Completing drafts needs
 consistent redirect metadata; new pages need navigation and section cards.
