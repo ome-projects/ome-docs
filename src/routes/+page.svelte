@@ -1,4 +1,6 @@
 <script lang="ts">
+	// Only the home page uses these styles, so docs pages don't download them.
+	import '../styles/home.css';
 	import HomeChoosePath from '$lib/components/HomeChoosePath.svelte';
 	import HomeDetailPanel from '$lib/components/HomeDetailPanel.svelte';
 	import HomeHero from '$lib/components/HomeHero.svelte';

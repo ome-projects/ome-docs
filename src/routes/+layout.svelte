@@ -1,7 +1,6 @@
 <script lang="ts">
 	import '../app.css';
 	import '../styles/docs.css';
-	import '../styles/home.css';
 	import '../styles/search.css';
 	import { onNavigate } from '$app/navigation';
 	import { page } from '$app/stores';
