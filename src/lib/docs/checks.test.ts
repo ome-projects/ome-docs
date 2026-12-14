@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { checkLinks, checkNav, checkRedirects, checkSearchIndex } from './checks';
+import {
+	checkExampleModels,
+	checkLinks,
+	checkNav,
+	checkRedirects,
+	checkSearchIndex
+} from './checks';
 import { SECTION_IDS } from './paths';
 import { testPage } from './testing';
 import type { NavSection, SearchEntry } from './types';
@@ -118,5 +124,27 @@ describe('checkSearchIndex', () => {
 			'search entry /guides/x does not match any page',
 			'guides/b.md is missing from the search index'
 		]);
+	});
+});
+
+describe('checkExampleModels', () => {
+	const yaml = (body: string) =>
+		['Text.', '', '```yaml title="isvc.yaml"', body, '```', ''].join('\n');
+
+	it('reports a Llama model in a YAML example', () => {
+		const sources = new Map([['guides/a.md', yaml('model:\n  name: llama-3-2-1b-instruct')]]);
+		expect(checkExampleModels(sources, new Set())).toEqual([
+			'guides/a.md:3: a YAML example uses a Llama model; use the example models from the Writing docs page'
+		]);
+	});
+
+	it('passes the example models, pages still listed, and other blocks', () => {
+		const sources = new Map([
+			['guides/a.md', yaml('model:\n  name: qwen3-8b')],
+			['guides/b.md', yaml('model:\n  name: llama-3-2-1b-instruct')],
+			['guides/c.md', '```bash\nkubectl get basemodel llama-3-2-1b-instruct\n```\n'],
+			['guides/d.md', '````markdown\n```yaml\nname: llama\n```\n````\n']
+		]);
+		expect(checkExampleModels(sources, new Set(['guides/b.md']))).toEqual([]);
 	});
 });

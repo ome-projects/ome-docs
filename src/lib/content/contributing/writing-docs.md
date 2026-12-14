@@ -178,14 +178,32 @@ Reference pages describe commands. They don't walk through troubleshooting sessi
 
 ### Examples
 
-Examples are complete and runnable, with concrete names: `-n llama-demo`, not `-n <namespace>`. Use the same names throughout a page.
+Examples are complete and runnable, with concrete names: `-n ome-demo`, not `-n <namespace>`. Use the same names throughout a page.
+
+Use the same models and names across pages too, so readers can carry an example from one page to the next. OME ships a ClusterBaseModel and a runtime for each of these models, in `config/models` and `config/runtimes` of ome-projects/ome:
+
+| Example | Model | ClusterBaseModel | Runtime |
+| --- | --- | --- | --- |
+| A small model on one GPU | Qwen3-0.6B | `qwen3-0-6b` | `srt-qwen3-0-6b` |
+| A larger small model | Qwen3-4B | `qwen3-4b` | `srt-qwen3-4b` |
+| A production-sized model | Qwen3-8B | `qwen3-8b` | `srt-qwen3-8b` |
+| A large dense model | Qwen3-32B | `qwen3-32b` | `srt-qwen3-32b` |
+| A mixture-of-experts model on several GPUs | DeepSeek-V4-Flash | `deepseek-v4-flash` | `vllm-deepseek-v4-flash` |
+
+Don't use Llama models in new examples, including the DeepSeek-R1 distills of Llama. The content checks fail on a Llama model in a YAML example, except on the pages that `src/lib/docs/example-models.ts` still lists. When you move a page's examples to the models above, remove the page from that list; never add one.
+
+Put a single model in the namespace `ome-demo`, and a production service in the InferenceService `chat`, in the namespace `prod`. Name workload clusters `cluster-a` and `cluster-b`, and quota teams `team-alpha` and `team-beta`, in the group `ml-research`.
+
+Show whole objects. To show a change to an object from earlier on the page, show the whole object again, or the change as a `diff` block. A bare `spec:` fragment can't be applied, and the [YAML check](#checks) skips it, because it has no `apiVersion` or `kind`. Explain a field that isn't obvious with a short comment on its line, and keep longer explanations in the text.
+
+In a guide's Before you begin box, say what accelerators an example needs, such as one GPU, or four GPUs on one node. Run a model example on real accelerators before you add it, and say in the pull request which ones you used.
 
 Put a command and its output in separate blocks: the command in a `bash` block, and what it prints in an `output` block. Every command gets an output block, so readers can check that they got the same. When a command prints nothing, say so. On contributing pages like this one, you can leave out long output that changes with the code, such as a test run's log, a command's help or a file's contents.
 
 When a command's default output is too wide to read, select columns, so the output block shows exactly what the reader sees:
 
 ```bash
-kubectl get pvc model-storage -n llama-demo -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,CAPACITY:.status.capacity.storage
+kubectl get pvc model-storage -n ome-demo -o custom-columns=NAME:.metadata.name,STATUS:.status.phase,CAPACITY:.status.capacity.storage
 ```
 
 ```output
@@ -283,13 +301,13 @@ Tabs show alternatives, such as the same step for two kinds of resource. Each ta
 === "BaseModel"
 
     ```bash
-    kubectl get basemodel llama-3-2-1b-instruct -n llama-demo
+    kubectl get basemodel qwen3-0-6b -n ome-demo
     ```
 
 === "ClusterBaseModel"
 
     ```bash
-    kubectl get clusterbasemodel llama-3-2-1b-instruct
+    kubectl get clusterbasemodel qwen3-0-6b
     ```
 ````
 
@@ -298,13 +316,13 @@ It renders as:
 === "BaseModel"
 
     ```bash
-    kubectl get basemodel llama-3-2-1b-instruct -n llama-demo
+    kubectl get basemodel qwen3-0-6b -n ome-demo
     ```
 
 === "ClusterBaseModel"
 
     ```bash
-    kubectl get clusterbasemodel llama-3-2-1b-instruct
+    kubectl get clusterbasemodel qwen3-0-6b
     ```
 
 A tab's title is plain text. Blank lines don't end a set, so put a paragraph between two sets of tabs.
@@ -355,11 +373,11 @@ A code block names its language: `bash`, `go`, `json`, `yaml`, `python`, `docker
 apiVersion: ome.io/v1beta1
 kind: BaseModel
 metadata:
-  name: llama-3-2-1b-instruct
-  namespace: llama-demo
+  name: qwen3-0-6b
+  namespace: ome-demo
 spec:
   storage:
-    storageUri: pvc://model-storage/llama-3-2-1b-instruct
+    storageUri: pvc://model-storage/qwen3-0-6b
 ```
 
 ```bash
@@ -367,7 +385,7 @@ kubectl apply -f model.yaml
 ```
 
 ```output
-basemodel.ome.io/llama-3-2-1b-instruct created
+basemodel.ome.io/qwen3-0-6b created
 ```
 ````
 
@@ -377,11 +395,11 @@ It renders as:
 apiVersion: ome.io/v1beta1
 kind: BaseModel
 metadata:
-  name: llama-3-2-1b-instruct
-  namespace: llama-demo
+  name: qwen3-0-6b
+  namespace: ome-demo
 spec:
   storage:
-    storageUri: pvc://model-storage/llama-3-2-1b-instruct
+    storageUri: pvc://model-storage/qwen3-0-6b
 ```
 
 ```bash
@@ -389,7 +407,7 @@ kubectl apply -f model.yaml
 ```
 
 ```output
-basemodel.ome.io/llama-3-2-1b-instruct created
+basemodel.ome.io/qwen3-0-6b created
 ```
 
 To show a code block inside a code block, as this page does, fence the outer one with four backticks.
@@ -397,16 +415,16 @@ To show a code block inside a code block, as this page does, fence the outer one
 Use `check=skip` only for an example that's meant to be rejected, or for a config file with `apiVersion` and `kind` that you don't apply to a cluster, such as a kubeconfig or a Kustomization. The check would fail the config file for having no `metadata.name`. For a rejected example, say in the text that it's rejected, and quote the message, so no one copies it:
 
 ````markdown
-A ClusterBaseModel's `pvc://` URI must name the claim's namespace, so OME rejects this one with `ClusterBaseModel PVC URI must specify a namespace (format: pvc://{namespace}:{pvc-name}/{sub-path}), got "pvc://model-storage/llama-3-2-1b-instruct"`:
+A ClusterBaseModel's `pvc://` URI must name the claim's namespace, so OME rejects this one with `ClusterBaseModel PVC URI must specify a namespace (format: pvc://{namespace}:{pvc-name}/{sub-path}), got "pvc://model-storage/qwen3-0-6b"`:
 
 ```yaml check=skip
 apiVersion: ome.io/v1beta1
 kind: ClusterBaseModel
 metadata:
-  name: llama-3-2-1b-instruct
+  name: qwen3-0-6b
 spec:
   storage:
-    storageUri: pvc://model-storage/llama-3-2-1b-instruct
+    storageUri: pvc://model-storage/qwen3-0-6b
 ```
 ````
 

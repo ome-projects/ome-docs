@@ -4,7 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { nav } from '$lib/config/nav';
 import { renderPage, type RenderedPage } from '$lib/markdown/render';
-import { checkLinks, checkNav, checkRedirects, checkSearchIndex } from './checks';
+import {
+	checkExampleModels,
+	checkLinks,
+	checkNav,
+	checkRedirects,
+	checkSearchIndex
+} from './checks';
+import { pagesWithLlamaExamples } from './example-models';
 import { createRegistry } from './registry';
 import { redirects } from './redirects';
 import { buildSearchIndex } from './search';
@@ -24,13 +31,16 @@ function markdownFiles(dir: string): string[] {
 }
 
 const rendered = new Map<string, RenderedPage>();
+const sources = new Map<string, string>();
 const renderErrors: string[] = [];
 for (const file of markdownFiles(contentDir)) {
 	const path = relative(contentDir, file).split(sep).join('/');
+	const source = readFileSync(file, 'utf8');
+	sources.set(path, source);
 	try {
 		rendered.set(
 			path,
-			renderPage(readFileSync(file, 'utf8'), {
+			renderPage(source, {
 				path,
 				basePath: '/ome',
 				assetExists: (publicPath) => existsSync(join(staticDir, publicPath))
@@ -56,6 +66,10 @@ describe('content', () => {
 
 	it('resolves every internal link and anchor', () => {
 		expect(checkLinks(registry.pages)).toEqual([]);
+	});
+
+	it('keeps Llama out of new YAML examples', () => {
+		expect(checkExampleModels(sources, pagesWithLlamaExamples)).toEqual([]);
 	});
 
 	it('keeps redirects.json consistent', () => {
