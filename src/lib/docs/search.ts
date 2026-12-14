@@ -1,8 +1,10 @@
+import MiniSearch from 'minisearch';
+import { indexOptions } from './search-options';
 import type { NavSection, PageMeta, SearchEntry } from './types';
 
 /**
- * Builds the search index served at /search.json. Drafts are indexed by title
- * and description only.
+ * Builds the search entries, one per page, that /search.json indexes. Drafts are
+ * indexed by title and description only.
  */
 export async function buildSearchIndex(
 	pages: readonly PageMeta[],
@@ -35,4 +37,14 @@ export async function buildSearchIndex(
 			};
 		})
 	);
+}
+
+/**
+ * Indexes the entries and serializes the index, for /search.json. The browser
+ * loads it with `MiniSearch.loadJSON` instead of indexing every page itself.
+ */
+export function serializeSearchIndex(entries: readonly SearchEntry[]): string {
+	const index = new MiniSearch<SearchEntry>(indexOptions);
+	index.addAll(entries);
+	return JSON.stringify(index);
 }
