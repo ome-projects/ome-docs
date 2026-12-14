@@ -13,7 +13,7 @@ Multi-cluster routing is alpha, still in development, and off by default. Its AP
 
 - A control-plane cluster running OME v1.3 or later, installed with the `ome-resources` chart as the release `ome` in the namespace `ome`, with multi-cluster on in the control-plane role. You need Helm and `kubectl` access to it.
 - Workload clusters registered on the control plane as [WorkloadClusters](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-WorkloadCluster). The examples call them `worker-a` and `worker-b`.
-- The InferenceService `qwen3-0-6b` in the namespace `qwen3-0-6b` on the control plane, placed on both workload clusters with the `placement` block in Step 2's manifest. Check it with `kubectl get inferenceservice qwen3-0-6b -n qwen3-0-6b -o jsonpath='{.status.placement.phase}'`, which prints `Placed`.
+- The InferenceService `qwen3-0-6b` in the namespace `qwen3-0-6b` on the control plane, placed on both workload clusters with the `placement` block in Step 2's manifest, and the `deploymentMode: OMENative` that [placement needs](../../concepts/rollouts-and-traffic/traffic-map.md#placement-needs-omenative). Check it with `kubectl get inferenceservice qwen3-0-6b -n qwen3-0-6b -o jsonpath='{.status.placement.phase}'`, which prints `Placed`.
 - A capacity reporter for the InferenceService on each workload cluster, reachable from the controller's pods at the URL in [The report format](#the-report-format). OME doesn't provide one.
 
 </div>
@@ -209,6 +209,7 @@ metadata:
   name: qwen3-0-6b
   namespace: qwen3-0-6b
 spec:
+  deploymentMode: OMENative
   model:
     name: qwen3-0-6b
   runtime:
