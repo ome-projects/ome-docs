@@ -42,6 +42,8 @@ ome:
     enabled: true
     role: control-plane
     config:
+      placement:
+        memberOperatorNamespace: ome
       endpoint:
         globalGateway: gateway-system/global
         backendPort: 80
@@ -52,7 +54,7 @@ ome:
         enabled: true
 ```
 
-Keep the other values that you installed with, such as a probe from [Configure routing health probes](routing-health-probes.md), in the same file. Otherwise `helm upgrade` sets them back to the chart's defaults.
+Every control plane also sets [`placement.memberOperatorNamespace`](../operate-ome/configure-the-controller.md#opt-in-to-capacity-based-placement), the namespace that OME runs in on the workload clusters: the chart refuses to render the control-plane role without it. Keep the other values that you installed with, such as a probe from [Configure routing health probes](routing-health-probes.md), in the same file. Otherwise `helm upgrade` sets them back to the chart's defaults.
 
 | Value | Default | What it sets |
 | --- | --- | --- |

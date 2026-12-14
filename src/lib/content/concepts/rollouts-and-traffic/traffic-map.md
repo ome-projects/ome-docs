@@ -17,11 +17,13 @@ ome:
     enabled: true
     role: control-plane
     config:
+      placement:
+        memberOperatorNamespace: ome
       routing:
         enabled: true
 ```
 
-`helm upgrade` restarts the manager to apply them. If you edit the `inferenceservice-config` ConfigMap instead, restart the manager yourself.
+`placement.memberOperatorNamespace` is the namespace that OME runs in on the workload clusters, `ome` here. Every control plane needs it: the chart refuses to render the control-plane role without it, as [Opt in to capacity-based placement](../../guides/operate-ome/configure-the-controller.md#opt-in-to-capacity-based-placement) explains. `helm upgrade` restarts the manager to apply the values. If you edit the `inferenceservice-config` ConfigMap instead, restart the manager yourself.
 
 Routing then writes the maps. To publish them to your gateway, set the `endpoint` values in [Publish a global endpoint](../../guides/multi-cluster/publish-a-global-endpoint.md#step-1-configure-publishing). Until you do, `Published` is `False` with reason `Withdrawn`.
 

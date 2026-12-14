@@ -44,6 +44,8 @@ ome:
     enabled: true
     role: control-plane
     config:
+      placement:
+        memberOperatorNamespace: ome
       routing:
         enabled: true
         probe:
@@ -58,7 +60,7 @@ ome:
           allFailedPolicy: PreserveTraffic
 ```
 
-Keep your other values in the same file: `helm upgrade` resets the values that aren't in it to the chart's defaults.
+Every control plane also sets [`placement.memberOperatorNamespace`](../operate-ome/configure-the-controller.md#opt-in-to-capacity-based-placement), the namespace that OME runs in on the workload clusters: the chart refuses to render the control-plane role without it. Keep your other values in the same file: `helm upgrade` resets the values that aren't in it to the chart's defaults.
 
 | Field | What it sets |
 | --- | --- |
