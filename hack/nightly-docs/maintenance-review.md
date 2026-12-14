@@ -24,8 +24,8 @@ Target 60 turns for evidence gathering within the 120-turn ceiling.
 
 The documentation target is src/lib/content/ here, even though AGENTS.md says
 fixes to the live Hugo site go to site/ in OME. Read
-src/lib/content/contributing/writing-docs.md. Use /ome/<section>/<page> URLs,
-not /ome/docs/.
+src/lib/content/contributing/writing-docs.md. Link pages with relative .md
+paths, such as ../concepts/index.md, never absolute paths or site URLs.
 Only planned literal nav.ts and redirects.json data may accompany Markdown;
 no executable code or generated reference/api/ome.v1beta1.md edits. Completing drafts needs
 consistent redirect metadata; new pages need navigation and section cards.
