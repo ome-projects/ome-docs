@@ -7,7 +7,7 @@
 	import { page } from '$app/stores';
 	import SiteFooter from '$lib/components/SiteFooter.svelte';
 	import SiteHeader from '$lib/components/SiteHeader.svelte';
-	import { site } from '$lib/config/site';
+	import { canonicalUrl, site } from '$lib/config/site';
 	import { heroShaderActive, heroShaderEnergy } from '$lib/stores/hero-shader';
 	import type { LayoutData } from './$types';
 
@@ -36,14 +36,15 @@
 	});
 
 	// Pages set `title` and `description` in their load data.
+	const title = $derived<string | undefined>($page.data.title);
 	const pageTitle = $derived.by(() => {
 		if ($page.error) {
 			return `${$page.status === 404 ? 'Page not found' : 'Something went wrong'} · ${site.name}`;
 		}
-		const title: string | undefined = $page.data.title;
 		return title ? `${title} · ${site.name}` : `${site.name} · ${site.longName}`;
 	});
 	const description = $derived<string>($page.data.description ?? site.description);
+	const canonical = $derived(canonicalUrl($page.url.pathname));
 
 	let { data, children }: { data: LayoutData; children: import('svelte').Snippet } = $props();
 
@@ -53,6 +54,15 @@
 <svelte:head>
 	<title>{pageTitle}</title>
 	<meta name="description" content={description} />
+	{#if !$page.error}
+		<link rel="canonical" href={canonical} />
+		<meta property="og:site_name" content={site.name} />
+		<meta property="og:type" content={isHome ? 'website' : 'article'} />
+		<meta property="og:title" content={title ?? pageTitle} />
+		<meta property="og:description" content={description} />
+		<meta property="og:url" content={canonical} />
+		<meta name="twitter:card" content="summary" />
+	{/if}
 </svelte:head>
 
 <div

@@ -2,7 +2,7 @@
 
 Documentation site for [OME — Open Model Engine](https://github.com/ome-projects/ome). (Open Model Engine) is a Kubernetes operator for enterprise-grade management and serving of Large Language Models (LLMs)
 
-**Live at [ome-project.org/docs](https://ome-project.org/docs)**
+**Live at [ome-project.org/docs](https://ome-project.org/docs/)**
 
 ## Develop
 
