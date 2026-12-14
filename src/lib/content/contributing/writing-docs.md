@@ -486,9 +486,9 @@ The badge compares the version with the latest release on GitHub:
 |---|---|
 | Unreleased: coming in v1.3 | v1.3 is newer than the latest release. |
 | New in v1.3 | v1.3 is the latest release, or older. |
-| Since v1.3 | The site can't fetch the latest release. |
+| Since v1.3 | The build couldn't fetch the latest release. |
 
-The site compares the versions on each request, so the labels change when a release ships, without a rebuild.
+The labels are set when the site is built. It's rebuilt every day, so they change within a day of a release.
 
 ### Changed behavior
 

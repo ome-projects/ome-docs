@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isSectionId, isUnderBase, pathToRoute, routeHref, sectionOf } from './paths';
+import { isSectionId, isUnderBase, pathToRoute, routeHref, routeParams, sectionOf } from './paths';
 
 describe('pathToRoute', () => {
 	it.each([
@@ -38,6 +38,16 @@ describe('routeHref', () => {
 			'/ome/concepts/models/base-models#storage'
 		);
 		expect(routeHref('', 'guides')).toBe('/guides');
+	});
+});
+
+describe('routeParams', () => {
+	it.each([
+		['guides', { section: 'guides', slug: '' }],
+		['guides/deploy-models', { section: 'guides', slug: 'deploy-models' }],
+		['reference/api/ome.v1beta1', { section: 'reference', slug: 'api/ome.v1beta1' }]
+	])('splits %s', (route, params) => {
+		expect(routeParams(route)).toEqual(params);
 	});
 });
 
