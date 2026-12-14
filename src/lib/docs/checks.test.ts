@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkLinks, checkNav, checkRedirects, checkSearchIndex } from './checks';
+import { checkLinks, checkNav, checkPageLengths, checkRedirects, checkSearchIndex } from './checks';
 import { SECTION_IDS } from './paths';
 import { testPage } from './testing';
 import type { NavSection, SearchEntry } from './types';
@@ -117,6 +117,30 @@ describe('checkSearchIndex', () => {
 			'search entry /guides/a appears more than once',
 			'search entry /guides/x does not match any page',
 			'guides/b.md is missing from the search index'
+		]);
+	});
+});
+
+describe('checkPageLengths', () => {
+	const caps = new Map([['guides/long.md', 9000]]);
+
+	it('passes pages within the limit, capped pages within their cap, and generated pages', () => {
+		const pages = [
+			{ path: 'guides/a.md', words: 8000, generated: false },
+			{ path: 'guides/long.md', words: 9000, generated: false },
+			{ path: 'reference/api/ome.v1beta1.md', words: 40000, generated: true }
+		];
+		expect(checkPageLengths(pages, 8000, caps)).toEqual([]);
+	});
+
+	it('reports a page over the limit and a capped page over its cap', () => {
+		const pages = [
+			{ path: 'guides/a.md', words: 8001, generated: false },
+			{ path: 'guides/long.md', words: 9001, generated: false }
+		];
+		expect(checkPageLengths(pages, 8000, caps)).toEqual([
+			'guides/a.md: 8001 words of prose, over its limit of 8000; split the page by task, as the Writing docs page describes',
+			'guides/long.md: 9001 words of prose, over its limit of 9000; split the page by task, as the Writing docs page describes'
 		]);
 	});
 });

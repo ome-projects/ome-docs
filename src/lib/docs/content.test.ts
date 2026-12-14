@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { nav } from '$lib/config/nav';
 import { renderPage, type RenderedPage } from '$lib/markdown/render';
-import { checkLinks, checkNav, checkRedirects, checkSearchIndex } from './checks';
+import { checkLinks, checkNav, checkPageLengths, checkRedirects, checkSearchIndex } from './checks';
+import { PAGE_WORD_LIMIT, pageWordCaps } from './page-budgets';
 import { createRegistry } from './registry';
 import { redirects } from './redirects';
 import { buildSearchIndex } from './search';
@@ -56,6 +57,15 @@ describe('content', () => {
 
 	it('resolves every internal link and anchor', () => {
 		expect(checkLinks(registry.pages)).toEqual([]);
+	});
+
+	it('keeps every page within its word limit', () => {
+		const lengths = [...rendered.entries()].map(([path, page]) => ({
+			path,
+			words: page.searchText.split(/\s+/).filter(Boolean).length,
+			generated: page.meta.generated
+		}));
+		expect(checkPageLengths(lengths, PAGE_WORD_LIMIT, pageWordCaps)).toEqual([]);
 	});
 
 	it('keeps redirects.json consistent', () => {
