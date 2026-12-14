@@ -98,12 +98,21 @@ The fields of `{{ template "shortname" .GetType }}` appear directly in this obje
 
 {{- /*
 	typelink links a field's type. genref builds a broken anchor for a map
-	or slice of pointers to a local type, so those link to the element type.
+	or slice of pointers to a local type, and for a map of slices of a local
+	type, such as map[ComponentType][]CanaryInstanceRange, so those link to
+	the element type.
 */}}
 {{- define "typelink" -}}
 {{- $link := .Link }}
-{{- if and .Elem (eq .Elem.Kind "Pointer") (eq .Elem.Elem.Name.Package "sigs.k8s.io/ome/pkg/apis/ome/v1beta1") }}
+{{- $local := "sigs.k8s.io/ome/pkg/apis/ome/v1beta1" }}
+{{- if and .Elem (eq .Elem.Kind "Pointer") (eq .Elem.Elem.Name.Package $local) }}
 {{- $link = printf "#ome-io-v1beta1-%s" .Elem.Elem.Name.Name }}
+{{- else if and (eq .Kind "Map") .Elem (eq .Elem.Kind "Slice") .Elem.Elem }}
+{{- $el := .Elem.Elem }}
+{{- if and (eq $el.Kind "Pointer") $el.Elem }}{{ $el = $el.Elem }}{{ end }}
+{{- if eq $el.Name.Package $local }}
+{{- $link = printf "#ome-io-v1beta1-%s" $el.Name.Name }}
+{{- end }}
 {{- end }}
 {{- if $link }}<a href="{{ $link }}"><code>{{ template "shortname" . }}</code></a>{{ else }}<code>{{ template "shortname" . }}</code>{{ end -}}
 {{- end }}
