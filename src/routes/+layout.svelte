@@ -48,6 +48,12 @@
 	let { data, children }: { data: LayoutData; children: import('svelte').Snippet } = $props();
 
 	const isHome = $derived($page.route.id === '/');
+
+	// On docs pages the skip link also passes the sidebar, to DocsLayout's content column.
+	// Elsewhere, including a docs URL's error page, it goes to main.
+	const skipTarget = $derived(
+		$page.route.id === '/[section=section]/[...slug]' && !$page.error ? 'content' : 'main'
+	);
 </script>
 
 <svelte:head>
@@ -60,8 +66,9 @@
 	class:site-shell--home={isHome}
 	style:--hero-shader-energy={isHome ? $heroShaderEnergy : 0}
 >
+	<a class="skip-link" href="#{skipTarget}">Skip to main content</a>
 	<SiteHeader github={data.github} />
-	<main class="site-main" class:site-main--docs={!isHome}>
+	<main id="main" class="site-main" class:site-main--docs={!isHome} tabindex="-1">
 		{@render children()}
 	</main>
 	<SiteFooter />
