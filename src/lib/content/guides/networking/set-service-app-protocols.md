@@ -33,7 +33,9 @@ What the first container declares sets the Service's ports and the keys of `serv
 | The first container | The Service's ports | The key |
 | --- | --- | --- |
 | Declares ports | One for each container port, with the same name, number and protocol, or TCP when the container port sets none. The port and the target port are both the container port's number. | The port's name, such as `grpc1` |
-| Declares no ports | One TCP port, 8080, named after the container | The container's name, such as `ome-container` |
+| Declares no ports | One TCP port, named after the container. The port and the target port are both `deploy.defaultContainerPort`, the configured default. | The container's name, such as `ome-container` |
+
+The default port isn't built in: `deploy.defaultContainerPort` lives in the `inferenceservice-config` ConfigMap in the `ome` namespace, and the `ome-resources` chart sets it to 8080 with `ome.controller.defaultContainerPort`, so a chart-installed cluster falls back to 8080. When the ConfigMap leaves the setting unset, a Service for a first container without ports gets no port, and OME refuses to create or update it: the component's reconcile fails, and the manager's log shows `service <namespace>/<name>: no container port to expose and deploy.defaultContainerPort is not set in inferenceservice-config`. Declare the container's port, or set the chart value to a port from 1 to 65535.
 
 Most of the catalog's SGLang runtimes name the engine's port `http1`, or `grpc1` when the engine serves gRPC, and the router's port `http`. [Step 1](#step-1-find-the-port-name) reads the names from the Services.
 
@@ -154,7 +156,7 @@ For a component on [OMENative](../../concepts/architecture/deployment-modes.md#o
 - That port takes the map's value for its own name, so the routing Service and the component Service agree on a port they both publish. The runtime's and the InferenceService's maps combine as [above](#set-a-default-in-the-servingruntime), and an empty value leaves the port unset.
 - A key for any other port changes nothing here, since no other port is published. It still sets that port's `appProtocol` on the component Service, when that Service has a port of that name.
 - The headless Service publishes no ports, so it never carries an `appProtocol`.
-- When neither the runner nor the container it falls back to declares a port, there's no serving port, and OME skips the revision's routing Service rather than publish a port the pods don't declare; the headless one is still created. When the first container declares no ports, the component Service still gets its one default port, named after the container, and that port takes its key as the table in [How OME names Service ports](#how-ome-names-service-ports) shows.
+- When neither the runner nor the container it falls back to declares a port, there's no serving port, and OME skips the revision's routing Service rather than publish a port the pods don't declare; the headless one is still created. When the first container declares no ports, the component Service still gets its one default port from `deploy.defaultContainerPort`, named after the container, and that port takes its key as the table in [How OME names Service ports](#how-ome-names-service-ports) shows.
 
 With this guide's runtime and map, an engine on OMENative publishes `grpc1` as `kubernetes.io/h2c` on every revision's routing Service, so a gateway that splits traffic between two revisions speaks cleartext HTTP/2 to both.
 
