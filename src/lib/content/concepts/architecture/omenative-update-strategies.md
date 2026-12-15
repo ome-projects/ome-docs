@@ -90,7 +90,7 @@ When the loss uses up the revision's attempts, three with the chart, there's no 
 
 When only the images of regular containers change, `InPlaceIfPossible` and `InPlaceOnly` update a single-pod Instance in place. OME takes the pod out of rotation, sets the new images, and puts the pod back once its restarted containers are ready. The pod keeps its name, its node and its `emptyDir` volumes. For any other change, such as an environment variable, a resource request or an init container's image, `InPlaceIfPossible` recreates the pods. For what a further change does to an update that's already patching, see [An in-place update kept for pairing](#an-in-place-update-kept-for-pairing).
 
-A label that you add to the pod template reaches the pod only when OME recreates it. With `inPlaceUpdateStrategy.markNotReadyDuringLifecycle: false`, the pod stays in rotation while its containers restart, so requests to it can fail. See [InPlaceUpdateStrategy](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-InPlaceUpdateStrategy).
+A label that you add to the pod template reaches the pod only when OME recreates it. With `inPlaceUpdateStrategy.markNotReadyDuringLifecycle: false`, the pod stays in rotation while its containers restart, so requests to it can fail. See [InPlaceUpdateStrategy](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-InPlaceUpdateStrategy). Before the patch, OME removes what a failed surge left at the Instance's other ordinal: see [The extra pod from a failed surge](#the-extra-pod-from-a-failed-surge).
 
 `InPlaceOnly` refuses any other change. The Instance stays on its old revision, the rollout stalls, and OME records an `InPlaceUpdateNotPossible` warning event on the InferenceService. For example, after you change an environment variable of an engine that runs `InPlaceOnly`, list the refusals:
 
@@ -105,6 +105,24 @@ InferenceService   llama-3-2-3b-instruct   OMENative component=engine instance=0
 ```
 
 To go ahead, change the type, for example to `InPlaceIfPossible`, or undo the change.
+
+### The extra pod from a failed surge
+
+A failed [SurgeThenDrain](#surgethendrain) attempt can leave its replacement running at the Instance's other ordinal: [a live extra pod](#extra-pods-hold-surge-slots) built for the revision that failed, perhaps with a readiness probe or environment the pod template no longer has. When the strategy has [changed to an in-place one](#changing-the-strategy-mid-rollout) by the Instance's next update, no surge start comes to evict that pod, so the in-place update removes it itself. After it records `InPlaceUpdateStarted`, and before it touches the serving pod, OME deletes the pod at the other ordinal when that pod is not Ready and never served. There's nothing to drain, so the delete uses the chart's `ome.controller.lifecycle.abandonedReplacementGracePeriod`, 30 seconds, instead of the pod's own `terminationGracePeriodSeconds`.
+
+The delete records a Normal `ExtraPodRemovalRequested` event on the InferenceService, and the update then waits for the pod to finish terminating before it patches the serving pod. The serving pod isn't out of rotation yet, so the Instance keeps serving through the wait. For an engine that moved to `InPlaceIfPossible` after a failed surge, its Instance 0 serving at ordinal 0, list the waits:
+
+```bash
+kubectl get events -n llama-demo --field-selector reason=ExtraPodRemovalRequested \
+  -o custom-columns=TYPE:.type,MESSAGE:.message
+```
+
+```output
+TYPE     MESSAGE
+Normal   Wait for extra pod llama-3-2-3b-instruct-engine-0-default-1 to finish terminating. OME will then update the serving pod to revision llama-3-2-3b-instruct-engine-7b4c2e19.
+```
+
+Only a pod that never served is deleted this way. An extra pod that is Ready, or that has served, isn't deleted: the update drains and patches it in place beside the serving pod, under the usual policy. And an extra pod that's already terminating holds the update the same way, whatever its state: the patch starts once the pod is gone.
 
 ## Pacing with rollingUpdate
 
@@ -212,6 +230,7 @@ kubectl get inferenceservice llama-3-2-3b-instruct -n llama-demo \
 | Gate `Budget` | The budget that the strategy reads is `0`, or other Instances already use it up. Under `SurgeThenDrain`, Terminating and leftover pods hold slots too. | Raise that budget. When the reason names a pod, [wait for its slot](#extra-pods-hold-surge-slots) instead. |
 | New pods stay `Pending` | The cluster has no room for the extra pods of a [SurgeThenDrain](#surgethendrain) update. | Free capacity, or switch to `RecreatePod`. |
 | `InPlaceUpdateNotPossible` events | `InPlaceOnly` refused a change beyond container images. | Change the type, or undo the change. |
+| `ExtraPodRemovalRequested` events | An in-place update deleted [a failed surge's extra pod](#the-extra-pod-from-a-failed-surge) and waits for its termination before it patches the serving pod. | Wait. The old pod keeps serving, and the update goes on once the extra pod is gone. |
 | Gate `RetryBlock` | An update failed, for example because a leader and its workers weren't ready within `lifecycle.instanceReadyTimeout`. OME tries the revision again after a backoff. | Fix the cause. |
 | Gate `Held` | The revision itself kept failing, for example on an image that can't be pulled, and used up its attempts, three with the chart. | Change the pod template, or [release the revision](../../guides/roll-out-changes/release-a-held-revision.md). |
 
@@ -231,7 +250,7 @@ kubectl get inferenceservice llama-3-2-3b-instruct -n llama-demo \
 ```
 
 - A Terminating pod is one OME already deleted but the API still lists, such as the replacement of a [failed attempt](#surgethendrain) or a pod of an Instance the component scaled away. It counts until it exits or its deletion grace elapses, at the pod's `metadata.deletionTimestamp`. The pod stops counting then even if it lingers, for example on a stuck finalizer, and OME wakes at that moment to retry the waiting update. Don't raise `maxSurge` for this hold: it clears by itself.
-- A live extra pod, which the reason reports as `extra pod llama-3-2-3b-instruct-engine-1-default-1 holds a surge slot until a start on its Instance replaces it`, is a replacement that a failed update attempt left running. Its slot frees when OME next starts an update on its Instance: that start evicts the pod before it creates anything, so it takes the slot the pod held and isn't charged twice. Until then, updates on the component's other Instances can't use the slot.
+- A live extra pod, which the reason reports as `extra pod llama-3-2-3b-instruct-engine-1-default-1 holds a surge slot until a start on its Instance replaces it`, is a replacement that a failed update attempt left running. Its slot frees when OME next starts an update on its Instance: that start evicts the pod before it creates anything, so it takes the slot the pod held and isn't charged twice. An [in-place update](#the-extra-pod-from-a-failed-surge) on its Instance creates nothing, so it deletes the pod itself and waits out its termination before it patches the serving pod. Until then, updates on the component's other Instances can't use the slot.
 
 A pod that an in-flight update still owns isn't named: a drained old pod holds its Instance's surge slot through the update itself, which doesn't finish until the pod is gone. For a leader and its workers, extra pods count in whole Instances: their number is divided by the Instance's pod count and rounded up, so the eight draining pods of a scaled-away eight-pod Instance hold one slot.
 
@@ -299,7 +318,7 @@ Only the `Pairing` gate keeps a surge this way, and only a new pod that's alread
 
 ## An in-place update kept for pairing
 
-Changing the pod template again while an [in-place update](#in-place-updates) runs abandons nothing: there's no extra pod to withdraw. The open attempt follows the newest revision — the next pass patches the pod onto it instead, and the Instance promotes there. A change beyond the images falls back or is refused, as for any in-place update.
+Changing the pod template again while an [in-place update](#in-place-updates) runs abandons nothing: there's no replacement pod to withdraw. The open attempt follows the newest revision — the next pass patches the pod onto it instead, and the Instance promotes there. A change beyond the images falls back or is refused, as for any in-place update.
 
 One retarget waits: a further [wire protocol change](../rollouts-and-traffic/rollout-groups.md#change-the-engine-decoder-wire-protocol) while a pod of the Instance serves, the in-place analogue of [a surge kept for pairing](#a-surge-kept-for-pairing). The coordination gate admitted the patch onto the token of the revision the attempt opened with, and a pod patched straight onto the newer token could serve beside no partner of it. So the attempt finishes on the admitted revision: the pod keeps that token, under its `ome.io/pairing-protocol` label, and the Instance promotes to `Ready` on it. Only then does the Instance roll toward the newest revision, as a new update through the gate, which admits the next token once a partner serves it. Even a change taken back to the token the pod ran before waits the same way, promoting on the admitted revision first.
 
@@ -345,7 +364,7 @@ Normal   OMENative component=engine instance=0 in-place update to revision llama
 Normal   OMENative component=engine instance=1 in-place update to revision llama-3-2-3b-instruct-engine-7b4c2e19 complete
 ```
 
-A started event with no completed one is an update still in flight, or one that never finished: a failed attempt reports through `InstanceFailed` and [the holds](#when-a-rollout-doesnt-move), and a surge that a further change ended records [`SurgeAbandoned` or `GangSurgeAbandoned`](#changing-the-pod-template-mid-surge) instead. A [restart or repair](../omenative/instance-restart-policy.md#observe-a-restart) isn't an update: it announces itself with `RestartTriggered` and `RestartCompleted`.
+A started event with no completed one is an update still in flight, or one that never finished: a failed attempt reports through `InstanceFailed` and [the holds](#when-a-rollout-doesnt-move), and a surge that a further change ended records [`SurgeAbandoned` or `GangSurgeAbandoned`](#changing-the-pod-template-mid-surge) instead. An in-place update that stands still right after its started event can be waiting out the termination of [a failed surge's extra pod](#the-extra-pod-from-a-failed-surge), which a Normal `ExtraPodRemovalRequested` event announces. A [restart or repair](../omenative/instance-restart-policy.md#observe-a-restart) isn't an update: it announces itself with `RestartTriggered` and `RestartCompleted`.
 
 ## Next steps
 
