@@ -59,7 +59,7 @@ The `ome-control-plane` job reads the same port and path annotations, and adds t
 | [Alfred](../../concepts/scheduling/alfred.md) (alpha) | Its pods in `ome`. | Its ServiceMonitor: see [Alfred metrics and events](../../reference/scheduling/alfred-metrics-and-events.md). |
 | [OME scheduler](../../concepts/scheduling/ome-scheduler.md) (alpha) | Nothing: its metrics need HTTPS and authorization. | Its ServiceMonitor: see [Metrics](ome-scheduler.md#metrics). |
 
-[Servers and metrics](../../reference/operate-ome/controller-manager-flags.md#servers-and-metrics) describes the controller's metrics endpoint. [Controller metrics](../../reference/rollouts/canary-analysis.md#controller-metrics) covers the canary metrics on it, [Watch deploys in the controller's metrics](#watch-deploys-in-the-controllers-metrics) its deploy-latency and status-write series, [Watch rollout groups in the controller's metrics](#watch-rollout-groups-in-the-controllers-metrics) its rollout-group series, [Watch placement in the controller's metrics](#watch-placement-in-the-controllers-metrics) its multi-cluster placement series, and [Watch the TrafficMap in the controller's metrics](#watch-the-trafficmap-in-the-controllers-metrics) its saved routing weights and publication fallback.
+[Servers and metrics](../../reference/operate-ome/controller-manager-flags.md#servers-and-metrics) describes the controller's metrics endpoint. [Controller metrics](../../reference/rollouts/canary-analysis.md#controller-metrics) covers the canary metrics on it, [Watch deploys in the controller's metrics](#watch-deploys-in-the-controllers-metrics) its deploy-latency and status-write series, [Watch rollout groups in the controller's metrics](#watch-rollout-groups-in-the-controllers-metrics) its rollout-group series, [Watch placement in the controller's metrics](#watch-placement-in-the-controllers-metrics) its multi-cluster placement series, [Watch the TrafficMap in the controller's metrics](#watch-the-trafficmap-in-the-controllers-metrics) its saved routing weights and publication fallback, and [Watch the workload clusters in the controller's metrics](#watch-the-workload-clusters-in-the-controllers-metrics) its fleet-membership series.
 
 ## Step 1: Check the targets
 
@@ -427,6 +427,35 @@ ome_trafficmap_entry_weight
 ```
 
 A healthy entry can still be saved at weight 0 — a drain, or a placement move — and when every entry is 0 the shares divide by zero: [Why a cluster's weight is zero](../../concepts/rollouts-and-traffic/traffic-map.md#why-a-clusters-weight-is-zero) walks the entry's fields, and the map's [Routable](../../concepts/rollouts-and-traffic/traffic-map.md#routable) condition names the cause for the whole map.
+
+## Watch the workload clusters in the controller's metrics
+
+When the control plane registers [WorkloadClusters](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-WorkloadCluster), its controller manager also reports the fleet itself — each member's `Ready` condition — on the same metrics endpoint. Multi-cluster is alpha, like placement and routing, and off by default: [Turn on routing](../../concepts/rollouts-and-traffic/traffic-map.md#turn-on-routing) shows the values that make a cluster the control plane. Two gauges mirror the condition, so you can count the fleet, alert on a member that stays not ready, and read why, without polling each WorkloadCluster. Only the leader records them, so filter by its `pod` label.
+
+| Metric | Labels | What it shows |
+| --- | --- | --- |
+| `ome_workload_cluster_ready` | `cluster` | `1` while the WorkloadCluster's `Ready` condition is `True`, else `0`. One series for every WorkloadCluster the control plane knows, so `count()` is the fleet's size and `sum()` its ready members. |
+| `ome_workload_cluster_status` | `cluster`, `status`, `reason` | Always 1, labeled with the `Ready` condition's current status — `True`, `False` or `Unknown` — and its reason: why the member is or isn't ready. Exactly one series per cluster. |
+
+The gauges follow the `Ready` condition the way the placement gauges follow `status.placement`: the WorkloadCluster controller records them only after the status write lands, so they never advertise a condition the API server rejected. `cluster` is the WorkloadCluster's name — WorkloadClusters are cluster-scoped, so there's no namespace to carry — the same name the placement and TrafficMap series put in their `cluster` labels. Each write replaces the member's status series, so a reason change doesn't leave the old reason's series next to the new one, and `ome_workload_cluster_status{status!="True"}` lists exactly the members that aren't ready. A member whose `Ready` condition hasn't been written yet reports `Unknown` with the reason `NotAssessed` rather than being left out: an unassessed member is still a member, and omitting it would make `count()` understate the fleet.
+
+`reason` takes the values the controller writes into the condition, which [`kubectl ome cluster status`](../../reference/kubectl-ome/cluster.md#status-output-fields) explains one by one: `Reachable` on a ready member; `ProbeFailedRetrying` on one riding out the connection grace — `Ready` stays `True`, so the ready gauge stays 1, and this reason is the early warning before a flip; and the not-ready reasons `ConnectionFailed`, `SecretNotFound`, `BadKubeConfig` and `ClusterProfileUnsupported`. How fast a lost member turns `ConnectionFailed` is the probe cadence and the grace that [Notice a lost workload cluster sooner](configure-the-controller.md#notice-a-lost-workload-cluster-sooner) tunes.
+
+When a WorkloadCluster is deleted, the controller drops both of its series, so a removed member stops counting toward the fleet rather than lingering at its last value. A member that's down reads `0`; one that's removed reads nothing. So watch the fleet's size, `count(ome_workload_cluster_ready)`, next to the not-ready count: a removal shrinks the count, and only the count says a member left the fleet.
+
+This one counts the members that aren't ready, to alert on when it leaves 0:
+
+```text
+count(ome_workload_cluster_ready) - sum(ome_workload_cluster_ready)
+```
+
+And this one lists them, with why:
+
+```text
+ome_workload_cluster_status{status!="True"}
+```
+
+To look into one member the series flag, read its `Ready` condition, or run [`kubectl ome cluster status`](../../reference/kubectl-ome/cluster.md) against the control plane.
 
 ## Key values
 
