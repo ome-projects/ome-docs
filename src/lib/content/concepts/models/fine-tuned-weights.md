@@ -14,9 +14,9 @@ A FineTunedWeight lets an [InferenceService](../serving/inference-services.md) s
 | `configuration` | `merged_weights: true`, as a boolean | Any other value, or `{}` |
 | Object OME downloads | The URI's object, with `-merged-weight` added to its name | The URI's object |
 | Nodes | You choose them; see [What the pods get](#what-the-pods-get) | The base model's nodes |
-| Runtime | One that loads `$(MODEL_PATH)`, as `srt-llama-3-2-3b-instruct` does | One that loads the base model from its `storage.path` and the adapter from `/opt/ml/model`. No pre-configured runtime does. |
+| Runtime | One that loads `$(MODEL_PATH)`, as `srt-llama-3-2-3b-instruct` does | One that loads the base model from its `storage.path` and the adapter from the [`modelMountPath` directory](#configure-the-model-directories), `/opt/ml/model` as shipped. No pre-configured runtime does. |
 
-A `pvc://` base model rules out adapters: the claim and the weights both mount at `/opt/ml/model`, so the API server rejects the pod spec.
+A `pvc://` base model rules out adapters: the claim and the weights both mount at the `modelMountPath` directory, so the API server rejects the pod spec.
 
 ## The FineTunedWeight resource
 
@@ -88,7 +88,7 @@ OME ignores the other fields in the [FineTunedWeightSpec](../../reference/api/om
 
 ## Where the weights come from
 
-Fine-tuned weights come from OCI Object Storage, as one zip file, even when the base model uses [another scheme](base-models.md#where-the-weights-come-from). Set `storage.storageUri` to `oci://n/{namespace}/b/{bucket}/o/{object_path}`. The init container unzips the file into `/opt/ml/model` and keeps its paths, so put `config.json` and the model's other files at the top level of the zip file.
+Fine-tuned weights come from OCI Object Storage, as one zip file, even when the base model uses [another scheme](base-models.md#where-the-weights-come-from). Set `storage.storageUri` to `oci://n/{namespace}/b/{bucket}/o/{object_path}`. The init container unzips the file into the `modelMountPath` directory and keeps its paths, so put `config.json` and the model's other files at the top level of the zip file.
 
 For the example, upload the zip file to the bucket `fine-tuned` in the Object Storage namespace `mycompany`, as the object `llama-3-2-3b-instruct-finance-merged-weight`, with no `.zip` extension. Don't end the URI with `/`, or OME looks for `llama-3-2-3b-instruct-finance/-merged-weight`.
 
@@ -132,6 +132,28 @@ New pods pick up the entry without a restart.
 
 The init container downloads and unzips into a memory-backed `emptyDir`. Set `memoryLimit` above the zip file's size plus the unzipped files' size, with room for the agent, or it runs out of memory. The weights stay in the node's memory until the pod is deleted and count toward the pod's memory limit. Leave room for them in the runner's memory limit.
 
+## Configure the model directories
+
+The directories on this page — where pods mount models and weights, and the paths OME puts in `MODEL_PATH`, `SERVED_MODEL_NAME` and `TFEW_PATH` — come from the `modelPaths` entry of the same `inferenceservice-config` ConfigMap. Both install methods ship the entry with the same paths: the chart writes it from its `ome.controller.modelPaths` values, and the manifests carry it in `config/configmap/inferenceservice.yaml`.
+
+| Field | Shipped path | What it sets |
+| --- | --- | --- |
+| `modelMountPath` | `/opt/ml/model` | Where serving pods mount a `pvc://` base model and fine-tuned weights, and the `MODEL_PATH` the runner gets for them. |
+| `fineTunedWeightMountPathPrefix` | `/opt/ml` | Where the serving sidecar, on a pod that requests one, mounts an unpacked fine-tuned weight, in a subdirectory named after the strategy. |
+| `fineTunedWeightDownloadPath` | `/mnt/finetuned/download` | Where the `fine-tuned-adapter` init container downloads the zip file before unzipping it. |
+| `tfewWeightMountPath` | `/opt/ml/tfew` | Where a Cohere T-Few adapter mounts for stacked serving. |
+| `tfewWeightPath` | `/opt/ml/tfew/fastertransformer/1` | The `TFEW_PATH` the runner gets for T-Few serving. |
+| `servedModelNamePrefix` | `/data` | The directory put before the FineTunedWeight's name in `SERVED_MODEL_NAME`. |
+| `overlayMountPathPrefix` | `/opt/ml/model-overlays` | Where each [overlay](../serving/inference-services.md#the-model) mounts, in a subdirectory named after it. |
+
+To move a directory cluster-wide, patch the entry the way [Configure the download](#configure-the-download) patches `fineTunedAdapter`: new pods pick the change up without a restart, and running pods keep their paths until they are replaced. Each path must be absolute and already clean — no trailing slash, no `.` or `..` segments — or OME rejects the whole entry with a message that contains `must be an absolute clean path`. A runtime that loads `$(MODEL_PATH)`, as the pre-configured runtimes do, follows a change to `modelMountPath`; a runtime whose arguments hardcode a directory doesn't. A model stored on the nodes is unaffected: its pods keep mounting the model's `storage.path`.
+
+When a pod needs a directory whose field is missing, because the entry was trimmed or written by hand, OME refuses that pod with `modelPaths.<field> is not set in inferenceservice-config`. Pods that don't need the field aren't touched, and running pods keep serving:
+
+- The controller stops rendering the serving pods of an InferenceService that needs `modelMountPath` (a `pvc://` base model, and all fine-tuned serving), `servedModelNamePrefix` (fine-tuned serving of a `meta` base model), `tfewWeightMountPath`, or `tfewWeightPath` when the runner doesn't set `TFEW_PATH` itself. It records the message in a `ComponentReconcileError` warning event, which `kubectl describe inferenceservice` shows, and retries.
+- The admission webhook refuses a pod whose init container needs `fineTunedWeightDownloadPath`, or whose serving sidecar needs `fineTunedWeightMountPathPrefix`, so the ReplicaSet records a `FailedCreate` event, as in [The ReplicaSet can't create pods](#the-replicaset-cant-create-pods).
+- A missing `overlayMountPathPrefix` turns the `OverlaysReady` condition `False` with reason `OverlayMountPathMissing`, and the controller stops rendering pods that mount an overlay. See [`spec.model.overlays`](../serving/inference-services.md#the-model).
+
 ## Use fine-tuned weights in an InferenceService
 
 Name the FineTunedWeight in `spec.model.fineTunedWeights`, and the base model from its `baseModelRef` in `spec.model.name`: OME doesn't check that they match. Create a namespace for the example:
@@ -168,7 +190,7 @@ Follow these rules:
 
 - List one FineTunedWeight, and only in `fineTunedWeights`. In `spec.model.name`, even with `kind: FineTunedWeight`, the webhook rejects it with `referenced model "llama-3-2-3b-instruct-finance" not found`.
 - For a namespaced BaseModel, set `spec.model.kind: BaseModel`.
-- OME sets `MODEL_PATH` to `/opt/ml/model` for a `vendor: meta` base model, as here, unless the runner sets it. For others, set it in `spec.engine.runner.env` if the runtime loads `$(MODEL_PATH)`.
+- OME sets `MODEL_PATH` to the `modelMountPath` directory for a `vendor: meta` base model, as here, unless the runner sets it. For others, set it in `spec.engine.runner.env` if the runtime loads `$(MODEL_PATH)`.
 
 Apply the file:
 
@@ -202,11 +224,11 @@ NAME                                   INIT                 MERGED   PHASE
 llama-finance-engine-7c9d8b6f5-x2kqp   fine-tuned-adapter   true     Running
 ```
 
-Send requests to the `llama-finance` Service in `llama-demo`, as [Step 7: Send a request](../../getting-started/serve-your-first-model.md#step-7-send-a-request) shows, with `model` set to `meta-llama/Llama-3.2-3B-Instruct`, the name this runtime serves. A runtime that names the model `$(SERVED_MODEL_NAME)`, as `vllm-llama-3-1-8b-instruct` does, serves it as `/data/llama-3-2-3b-instruct-finance` instead. OME sets that variable for a `meta` base model, over the runtime's value.
+Send requests to the `llama-finance` Service in `llama-demo`, as [Step 7: Send a request](../../getting-started/serve-your-first-model.md#step-7-send-a-request) shows, with `model` set to `meta-llama/Llama-3.2-3B-Instruct`, the name this runtime serves. A runtime that names the model `$(SERVED_MODEL_NAME)`, as `vllm-llama-3-1-8b-instruct` does, serves it as the FineTunedWeight's name under the `servedModelNamePrefix` directory instead, `/data/llama-3-2-3b-instruct-finance` as shipped. OME sets that variable for a `meta` base model, over the runtime's value.
 
 ### What the pods get
 
-In the engine's and any decoder's or [encoder's](../serving/inference-services.md#the-encoder) pods, the admission webhook adds the `fine-tuned-adapter` init container, which downloads the weights. The runner container mounts them at `/opt/ml/model`, and must keep its default name, `ome-container`. For a Cohere T-Few adapter, with `vendor: cohere` and `strategy: tfew`, they mount under `/opt/ml/tfew`, and OME sets `TFEW_PATH`.
+In the engine's and any decoder's or [encoder's](../serving/inference-services.md#the-encoder) pods, the admission webhook adds the `fine-tuned-adapter` init container, which downloads the weights. The runner container mounts them at the `modelMountPath` directory, and must keep its default name, `ome-container`. For a Cohere T-Few adapter, with `vendor: cohere` and `strategy: tfew`, they mount under the `tfewWeightMountPath` directory instead, and OME sets `TFEW_PATH` to `tfewWeightPath`.
 
 OME also labels and annotates the pods, as [Labels and annotations](../../reference/api/labels-and-annotations.md) lists.
 
@@ -226,6 +248,7 @@ The admission webhook rejected the pods. In the default [RawDeployment mode](../
 | `failed to validate FineTunedAdapterInjector` | The entry is missing, or lacks `image`, `compartmentId` or `authType`. |
 | `cpuLimit is required`, or `invalid memoryLimit "24GB"` | A resource key is missing, or not a Kubernetes quantity. |
 | `unable to unmarshal fineTunedAdapter json string:` | The entry is invalid JSON. |
+| `modelPaths.fineTunedWeightDownloadPath is not set` | The ConfigMap's `modelPaths` entry lacks the download directory. See [Configure the model directories](#configure-the-model-directories). |
 | `invalid OCI storage URI format` | `storage.storageUri` has the wrong form. |
 | `No FineTunedWeight with the name: llama-3-2-3b-instruct-finance` | The FineTunedWeight was deleted, or never created. |
 | `no main container ome-container specified` | The runner container has another name. |

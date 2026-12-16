@@ -99,7 +99,7 @@ Leave `kind` out and OME needs a ClusterBaseModel of that name, even when a Base
 
 `spec.model.fineTunedWeights` names [fine-tuned weights](../models/fine-tuned-weights.md) to serve on top of the model. OME can't serve a model with `Sharded` [distribution](../models/base-models.md#distribution) in this release.
 
-Since v1.3, `spec.model.overlays` mounts other models into every serving pod, for the runner to choose between at request time. Each overlay is at `/opt/ml/model-overlays/<name>`, and `OVERLAY_<NAME>_MODEL_PATH` holds that path, with the name upper-cased and its hyphens turned into underscores. OME doesn't switch models itself. If an overlay is disabled or deleted later, OME leaves it out, and the `OverlaysReady` condition says why.
+Since v1.3, `spec.model.overlays` mounts other models into every serving pod, for the runner to choose between at request time. Each overlay is in a subdirectory named after it under `overlayMountPathPrefix`, one of the `inferenceservice-config` ConfigMap's [model directories](../models/fine-tuned-weights.md#configure-the-model-directories) — `/opt/ml/model-overlays/<name>` with the shipped entry — and `OVERLAY_<NAME>_MODEL_PATH` holds that path, with the name upper-cased and its hyphens turned into underscores. OME doesn't switch models itself. If an overlay is disabled or deleted later, OME leaves it out, and the `OverlaysReady` condition says why. A ConfigMap without `overlayMountPathPrefix` turns `OverlaysReady` `False` with reason `OverlayMountPathMissing` and the message `modelPaths.overlayMountPathPrefix is not set in inferenceservice-config`, and OME stops updating the pods until the field is back.
 
 ### The runtime
 
@@ -309,7 +309,7 @@ The `Ready` condition is `True` when both `EngineReady` and `IngressReady` are. 
 | `EncoderReady` | Since v1.3. The encoder's workload is available, or `False` with reason `EncoderRequiresOMENative` when a component's merged mode isn't OMENative: see [The encoder](#the-encoder). Only when you declare an encoder. |
 | `RouterReady` | The router's workload is available. Only when you declare or reference a router. |
 | `IngressReady` | The Ingress or HTTPRoutes that OME creates are ready, or ingress creation is off. |
-| `OverlaysReady` | Since v1.3. Only when you declare overlays: `True` with reason `AllOverlaysMounted`, or `False` with reason `OverlaysSkipped` and the overlays it left out. |
+| `OverlaysReady` | Since v1.3. Only when you declare overlays: `True` with reason `AllOverlaysMounted`; `False` with reason `OverlaysSkipped` and the overlays it left out, or with reason `OverlayMountPathMissing` when the ConfigMap lacks the [overlay directory](#the-model). |
 | `RuntimeReady` | Since v1.3. Only after a runtime problem: `False` with reason `RuntimeNotFound`, then `True` with reason `RuntimeResolved` once a runtime resolves. |
 | `Ready` | The InferenceService can take requests. |
 
