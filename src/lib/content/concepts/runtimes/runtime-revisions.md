@@ -226,7 +226,7 @@ When you remove `revision` and keep `autoSync: false`, the InferenceService stay
 
 ### Garbage collection
 
-OME keeps every revision that an InferenceService names in `spec.runtime.revision` or `status.pinnedRevisionName`, and the ten newest revisions of each runtime name. It deletes any other revision after a 24-hour grace period. To keep more revisions, or keep them longer, see [Tune runtime-revision garbage collection](../../guides/operate-ome/configure-the-controller.md#tune-runtime-revision-garbage-collection).
+With the `ome-resources` chart's default values, OME keeps every revision that an InferenceService names in `spec.runtime.revision` or `status.pinnedRevisionName`, and the ten newest revisions of each runtime name. It deletes any other revision after a 24-hour grace period. The limits come from the chart, not the manager: without them, OME keeps every revision. To change them, or to turn collection off, see [Tune runtime-revision garbage collection](../../guides/operate-ome/configure-the-controller.md#tune-runtime-revision-garbage-collection).
 
 ## Stop pinning
 
