@@ -26,7 +26,7 @@ A `pvc://` URI names the claim and the directory on it that holds the model. Its
 
 A BaseModel uses a claim in its own namespace. A ClusterBaseModel names the claim's namespace before the colon. Either way, the metadata Job runs in the claim's namespace. The InferenceServices that serve the model must run there too, because a pod can only mount a claim in its own namespace.
 
-The sub-path is required. It's the path from the root of the volume to the directory that holds `config.json`, or `model_index.json` for a diffusion model. It can be several levels deep, such as `models/llama-3-2-1b-instruct`. Serving pods mount it read-only at `/opt/ml/model`, and OME sets `MODEL_PATH` to that path.
+The sub-path is required. It's the path from the root of the volume to the directory that holds `config.json`, or `model_index.json` for a diffusion model. It can be several levels deep, such as `models/llama-3-2-1b-instruct`. Serving pods mount it read-only at `/opt/ml/model`, and OME sets `MODEL_PATH` to that path. The directory comes from `modelMountPath` in the `modelPaths` entry of the `inferenceservice-config` ConfigMap in the `ome` namespace, which the chart and the manifests both ship: [Configure the model directories](../../concepts/models/fine-tuned-weights.md#configure-the-model-directories) covers the entry and how to move it.
 
 ## Step 1: Verify the PVC
 
@@ -373,6 +373,7 @@ Create the InferenceService in `llama-demo`. For other messages, see [The webhoo
 Run `kubectl describe pod -n llama-demo -l ome.io/inferenceservice=llama-3-2-1b-instruct`, and read the `Events` at the end of each pod's description:
 
 - If there are no pods, check that `spec.model.kind` in `isvc.yaml` matches the kind of model you created. See [An InferenceService that serves a BaseModel gets no pods](../troubleshoot/troubleshoot-an-inferenceservice.md#an-inferenceservice-that-serves-a-basemodel-gets-no-pods).
+- If there are still no pods, read the InferenceService's events with `kubectl describe inferenceservice llama-3-2-1b-instruct -n llama-demo`. A `ComponentReconcileError` warning that ends with `modelPaths.modelMountPath is not set in inferenceservice-config` means the ConfigMap in the `ome` namespace lacks the directory where pods mount a `pvc://` model. Restore the entry as [Configure the model directories](../../concepts/models/fine-tuned-weights.md#configure-the-model-directories) shows; OME retries on its own.
 - If a scheduling event says that no node fits, check that a node has the free GPU, CPU and memory listed in [Before you begin](#before-you-begin).
 - A multi-attach error, or another volume event, means that the pod's node can't mount the claim. Usually another node has mounted a `ReadWriteOnce` claim. Use a `ReadOnlyMany` or `ReadWriteMany` claim.
 - If the container starts and then exits, read its logs with `kubectl logs -n llama-demo -l ome.io/inferenceservice=llama-3-2-1b-instruct`. A sub-path that points at a parent of the model's directory can pass Step 3, but the runtime can't load the model from it. Point the sub-path at the directory that holds `config.json`.
