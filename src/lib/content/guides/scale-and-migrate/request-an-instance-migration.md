@@ -286,6 +286,14 @@ The parenthesis is the failure that parked the Instance, and the end of the mess
 
 The same request proceeds once the Instance is `Ready` again, but its deadline keeps running while it waits, so a repair that outlasts it still fails the request.
 
+A message that starts with `waiting for the roll` means a [SurgeThenDrain update](../../concepts/architecture/omenative-update-strategies.md#surgethendrain) is replacing the component's Instances and one of its surge replacements is in flight, so starting the move would surge one more Instance beside the roll's:
+
+```output
+waiting for the roll to revision chat-engine-8f3a5c2d: a surge replacement of the roll is in flight and the move would surge one more Instance; the move starts on the first pass with no surge replacement in flight and its deadline runs from then
+```
+
+A Normal `MigrationDeferred` event carries the same message, once per cause. There's nothing to do, and this wait doesn't spend the deadline: the request can't expire while it waits for the roll. On the first pass with no surge replacement in flight, OME measures the request's window, its deadline less its start, again from then and starts the move. [When a request waits or fails](../../concepts/omenative/migration-and-transient-scale.md#what-refuses-a-migration-request) has the rule.
+
 Without one of those messages, the request is waiting its turn, for one of the causes in [When a request waits or fails](../../concepts/omenative/migration-and-transient-scale.md#what-refuses-a-migration-request). Pausing the service holds its migrations and stops their deadlines: OME clears each open request's deadline while the pause lasts, and when you resume, sets a fresh one, a full timeout from that point.
 
 ### The migration stays Draining
