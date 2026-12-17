@@ -96,6 +96,8 @@ export const nav: NavSection[] = [
 				label: 'Multi-cluster',
 				preview: true,
 				pages: [
+					'multi-cluster/overview.md',
+					'multi-cluster/set-up-multi-cluster.md',
 					'multi-cluster/publish-a-global-endpoint.md',
 					'multi-cluster/routing-health-probes.md',
 					'multi-cluster/drain-a-workload-cluster.md',
