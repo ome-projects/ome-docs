@@ -24,7 +24,7 @@ OME provisions slices only for OMENative components, and only on node pools that
 
 - One Slice serves the pods of one Instance. The leader and workers of a multi-pod Instance share it. A single-pod Instance gets one Slice per pod, so during an update's surge the new pod gets its own Slice while the pod it replaces keeps its own.
 - The Slice's shape comes from what the pods already declare: the accelerator and topology node labels they select, and the TPU chips their containers request. The chips must fill the topology exactly: see [Multi-host slices](#multi-host-slices).
-- OME creates an Instance's pods only once their Slice is ready: its `Ready` condition's reason is one of the configured `readyStates`. Each pod gets a node selector on the slice-name label, which confines it to the Slice's nodes. With `slice.readyTimeout` set, a Slice that has its partition but stays out of a ready state longer than the timeout is released and provisioned again, once no pod holds it.
+- OME creates an Instance's pods only once their Slice is ready: its `Ready` condition's reason is one of the configured `readyStates`. Each pod gets a node selector on the slice-name label, which confines it to the Slice's nodes. With `slice.readyTimeout` set, a Slice that has its partition but stays out of a ready state longer than the timeout is released and provisioned again, once no pod holds it. On a Kueue ClusterQueue that lists [the slice admission check](#provision-slices-only-after-kueue-reserves-quota), this order reverses: OME creates the pods first, Kueue holds them, and the Slice is provisioned once Kueue reserves their quota.
 - OME deletes a ready Slice that no pod holds when no Instance wants it anymore: after a scale-down, a shape change, or when one of its hosts can't take the pods — unless every matching host would refuse them too, which keeps the Slice instead: see [A SlicePodsTooLargeForHosts event appears](#a-slicepodstoolargeforhosts-event-appears). While pods of another workload hold TPU chips on the Slice's hosts, OME keeps it, because deleting it would deactivate the partition under them: see [A SliceReleaseDeferred event appears](#a-slicereleasedeferred-event-appears). Deleting the Slice is what returns the capacity; GKE can hold it behind a finalizer while it releases the partition.
 - When a Slice is deleted, or moved onto other nodes, from outside while pods run on it, OME deletes those pods so that their Instance is rebuilt: see [A SliceLost event appears](#a-slicelost-event-appears).
 
@@ -233,9 +233,94 @@ The pods of one Instance must fill their topology exactly, because GKE grants a 
 
 By default, an update surges: the new pods come up on a Slice of their own while the old pods keep theirs, so an update briefly needs the capacity of one more slice per updating Instance.
 
+## Provision slices only after Kueue reserves quota
+
+When [AcceleratorQuota](../operate-ome/accelerator-quota.md) budgets divide the cluster's accelerators, provisioning runs ahead of quota by default: OME provisions an Instance's Slice, creates the pods once it's ready, and only then does Kueue weigh them against the team's budget — so a workload whose budget is full holds a slice it can't run on. The optional `admissionCheck` block reverses the order. The manager answers a Kueue [AdmissionCheck](https://kueue.sigs.k8s.io/docs/concepts/admission_check/), and for an Instance queued on a ClusterQueue that lists the check, OME creates the pods first and provisions their Slice only once Kueue reserves the Instance's quota: an Instance that never gets quota never holds a slice.
+
+The check rides on the Kueue setup of [Set accelerator quotas](../operate-ome/accelerator-quota.md): the InferenceService carries the queue label, as in [Step 3: Charge workloads to a team](../operate-ome/accelerator-quota.md#step-3-charge-workloads-to-a-team) there. An engine with a leader and workers takes the reversed order only with [`lifecycle.kueuePodGroups`](../operate-ome/accelerator-quota.md#admit-multi-pod-instances-whole) on, because holding the Slice back needs Kueue to admit the Instance whole: without it, a multi-pod Instance keeps the Slice-first order, and its checks simply follow the Slice's state.
+
+Add the block to Step 1's values, and name the AdmissionCheck for the chart to create:
+
+```yaml title="values.yaml"
+ome:
+  controller:
+    tpuSliceProvisioning:
+      chipResource: google.com/tpu
+      nodeLabels:
+        accelerator: cloud.google.com/gke-tpu-accelerator
+        topology: cloud.google.com/gke-tpu-topology
+        slice: cloud.google.com/gke-tpu-slice
+      provisionOnly:
+        key: cloud.google.com/gke-accelerator-topology-mode
+        value: PROVISION_ONLY
+      accelerators:
+        tpu7x:
+          sliceType: tpu7x
+          chipsPerHost: 4
+          topologies: ["2x2x1", "2x2x2"]
+      slice:
+        ownerKindLabel: cloud.google.com/slice-owner-kind
+        ownerNameLabel: cloud.google.com/slice-owner-name
+        annotations:
+          cloud.google.com/managed-by: slice-scheduler
+          slice.gke.io/retry-on-failure: "true"
+        podAnnotations: [example.com/slice-priority]
+        readyStates: [ACTIVE, ACTIVE_DEGRADED]
+        readyTimeout: 10m
+      admissionCheck:
+        controllerName: ome.io/tpu-slice
+        provisionTimeout: 15m
+        retryDelay: 1m
+    kueueAdmissionCheckName: tpu-slices
+```
+
+| Field | What it sets |
+| --- | --- |
+| `admissionCheck.controllerName` | The manager answers every Kueue AdmissionCheck whose `spec.controllerName` equals it, and marks those checks `Active`. Required once `admissionCheck` is set; the other two fields are optional. |
+| `admissionCheck.provisionTimeout` | How long after Kueue reserves a workload's quota its Slice may take to become ready. Past it, OME answers `Retry`, which hands the quota back. A positive duration. Unset, OME never times a reservation out. |
+| `admissionCheck.retryDelay` | How long Kueue waits after a `Retry` before it queues the workload again. A positive duration. Unset, Kueue queues it again at once. |
+| `kueueAdmissionCheckName` | Makes the chart create the AdmissionCheck of this name, with `admissionCheck.controllerName` as its `spec.controllerName` — only when both values are set, and only on a cluster that already serves Kueue's `kueue.x-k8s.io/v1beta2` API. Empty creates none. |
+
+A mistake in the block stops the manager from starting, like one anywhere else in Step 1's values: a missing `controllerName`, or a timeout that isn't a positive duration. See [The manager doesn't start after the upgrade](#the-manager-doesnt-start-after-the-upgrade). Install Kueue's CRDs before the manager starts, too: a manager that started without them logs that it answers no checks, and keeps the Slice-first order until it's restarted.
+
+Upgrade the release and wait for the rollout as in [Step 1](#step-1-turn-on-slice-provisioning). The chart has created the AdmissionCheck, and the manager keeps it `Active`:
+
+```bash
+kubectl get admissionchecks.kueue.x-k8s.io tpu-slices \
+  -o 'custom-columns=NAME:.metadata.name,CONTROLLER:.spec.controllerName,ACTIVE:.status.conditions[?(@.type=="Active")].status'
+```
+
+```output
+NAME         CONTROLLER         ACTIVE
+tpu-slices   ome.io/tpu-slice   True
+```
+
+If the chart didn't create it — it renders the object only when the cluster already served Kueue's API at upgrade time — run the upgrade again once Kueue is installed, or create the AdmissionCheck yourself:
+
+```yaml
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: AdmissionCheck
+metadata:
+  name: tpu-slices
+spec:
+  controllerName: ome.io/tpu-slice
+```
+
+Nothing is held yet: a ClusterQueue holds its workloads for the check only once it lists the check in its `spec.admissionChecksStrategy`, the field OME also reads to tell which queues it governs. With the quota manager, list the check on every ClusterQueue it renders through `quotaManager.materialize.admissionChecks` in the `ome-quota-manager` chart's values; an entry's `onFlavors` limits the check to the workloads assigned one of those ResourceFlavors, such as the TPU flavor. From then on, a queued, opted-in Instance takes the reversed order:
+
+- OME creates the pods at once, confined to their Slice's future name and annotated `ome.io/tpu-slice-after-quota: "true"`, with no Slice behind them. Kueue holds them `SchedulingGated`, which doesn't count against the [readiness deadline](set-instance-readiness-deadlines.md), and their Workload's slice check stays `Pending`.
+- Once Kueue reserves the quota, OME provisions the Slice and writes what it waits for into the check's message, such as `slice qwen3-tpu-engine-0-0-8f3a21c7 is waiting for partition assignment`. `kubectl describe workloads -n qwen3-tpu` shows it.
+- Once the Slice is ready, with every host visible and able to take the pods, OME answers `Ready`, with `TPU slice qwen3-tpu-engine-0-0-8f3a21c7 is ready`. Kueue admits the Workload and lifts the gates, and the pods schedule onto the Slice's nodes.
+- Every other workload on the queue — a Job, plain pods, an engine on a static pool — is answered `Ready` at once, before Kueue even reserves its quota, with `The workload's pods need no TPU slice from OME`. The check holds back only pods that wait for a provisioned slice.
+
+With `provisionTimeout` set, a Slice that isn't ready within it of the quota reservation turns the answer to `Retry`: the message starts with `TPU slice was not ready within 15m0s of the quota reservation:` and ends with what the Slice was waiting for. Kueue hands the quota back and queues the workload again after `retryDelay`, and OME releases the slot's Slice once the quota is gone and no pod holds it, so the next reservation provisions a fresh one. The same release follows any eviction that takes the quota back, such as a [reclaim of borrowed accelerators](../operate-ome/accelerator-quota.md#reclaim-borrowed-gpus). Without `provisionTimeout`, OME keeps answering `Pending` for as long as the Slice takes, and the quota stays reserved the whole time. A pod recreated into a group Kueue has already admitted isn't queued again: its slot keeps its Slice, and the replacement pod is created against it.
+
+!!! warning "A listed check holds the whole queue"
+    Kueue admits a workload only once every check its ClusterQueue lists answers `Ready`, so while the manager is down, a ClusterQueue that lists the check admits nothing new — Jobs included. Turn the check off in this order: remove it from every ClusterQueue first, then delete the AdmissionCheck, then unset `admissionCheck`. A queue that still lists a check that nothing answers stays closed.
+
 ## Metrics
 
-The manager reports provisioning on its metrics endpoint, labeled by `slice_type` and `topology`. The created, released, release-deferred, lost and duration series of every configured type and topology start at zero when the manager starts. [Collect metrics](../operate-ome/metrics.md) shows how to scrape them.
+The manager reports provisioning on its metrics endpoint, labeled by `slice_type` and `topology`. The created, released, release-deferred, lost and duration series of every configured type and topology start at zero when the manager starts. The two admission check series aren't labeled by type: the answers count by `state`, and the ready histogram carries no labels. [Collect metrics](../operate-ome/metrics.md) shows how to scrape them.
 
 | Metric | What it reports |
 | --- | --- |
@@ -246,6 +331,8 @@ The manager reports provisioning on its metrics endpoint, labeled by `slice_type
 | `ome_tpu_slice_create_failures_total` | Creates that failed, with a `reason` label: the API server's status reason, such as `Forbidden` or `Invalid`; `OwnershipConflict` when another owner's Slice has the name; or `Unknown`. The reconcile retries, and each failed attempt counts. |
 | `ome_tpu_slice_provision_duration_seconds` | A histogram of the seconds from creating a Slice to first seeing it ready. Only Slices the current leader created are timed. |
 | `ome_tpu_slices` | A gauge of the Slices the controller provisioned that exist now, by `state`: `terminating`, `orphaned` when the InferenceReplica it was provisioned for no longer exists, `ready`, or `pending` in any other state, a failed one included. Reported by the leader. |
+| `ome_tpu_slice_admission_answers_total` | States the controller wrote on the [slice admission checks](#provision-slices-only-after-kueue-reserves-quota) of Kueue Workloads, by `state`: `Pending`, `Ready` or `Retry`, each starting at zero. An answer that repeats the check's stored state and message isn't written, and isn't counted. |
+| `ome_tpu_slice_admission_ready_seconds` | A histogram of the seconds from Kueue reserving a workload's quota to the controller answering `Ready` on its slice admission check. A workload whose pods need no slice is answered without a reservation, so it isn't timed. |
 
 ## Troubleshooting
 
@@ -408,6 +495,7 @@ The pods exist but stay `Pending`, or nothing happens at all, and `kubectl get s
 
 3. The component's `annotations` carry `ome.io/tpu-slice-provisioning: "true"`, exactly.
 4. A node with both the accelerator label's value and the provision-only label exists. Without one, OME treats the pool as static and creates the pods unconfined, which isn't an error: `kubectl get nodes -l cloud.google.com/gke-tpu-accelerator=tpu7x,cloud.google.com/gke-accelerator-topology-mode=PROVISION_ONLY` must list the pool's nodes.
+5. The engine isn't waiting behind [the slice admission check](#provision-slices-only-after-kueue-reserves-quota). On a ClusterQueue that lists it, the pods exist but stay `SchedulingGated`, and no Slice is created until Kueue reserves their quota: `kubectl describe workloads -n qwen3-tpu` shows the check's state and message. That's the configured order, not a fault.
 
 ### The manager doesn't start after the upgrade
 
@@ -446,4 +534,5 @@ The model and the runtime stay. To delete the model, follow [Clean up](../../get
 - [Serve a multi-node model](serve-a-multi-node-model.md): set up the leader and workers that share a multi-host slice.
 - [Set Instance readiness deadlines](set-instance-readiness-deadlines.md): bound how long an Instance may take once its slice is ready.
 - [Instances](../../concepts/omenative/instances.md): the phases, operations and holds this guide reads.
+- [Set accelerator quotas](../operate-ome/accelerator-quota.md): divide the cluster's accelerators among teams, and set up the Kueue queues that the slice admission check rides on.
 - [Collect metrics](../operate-ome/metrics.md): scrape the manager's metrics, the slice series included.
