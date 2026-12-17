@@ -21,7 +21,8 @@
 	{#key tree.id}
 		<DocsSidebar {tree} {route} />
 	{/key}
-	<div class="docs-layout-content">
+	<!-- The skip link's target on docs pages, past the sidebar (see +layout.svelte). -->
+	<div id="content" class="docs-layout-content" tabindex="-1">
 		{@render children()}
 	</div>
 	{#if showToc}

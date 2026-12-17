@@ -69,6 +69,10 @@ PAGE PLACEMENT — UPDATE EXISTING DOCUMENTATION FIRST:
   alternatives considered and why they are unsuitable. It is empty for updates
   with no new pages. File conflicts, PR throughput, and the desire for separate
   PRs are NEVER reasons to create another page.
+- A canonical page at its word limit (src/lib/docs/page-budgets.ts: 8,000 words
+  of prose, or the page's own cap) cannot take more text. Put the concern on a
+  child page or a reference table instead, and say so in
+  placement.new_page_reason.
 
 ONE CONCERN PER ITEM, never one item per broad subsystem or per day's changes:
 - Each item must answer ONE concrete user question or correct ONE stale claim
