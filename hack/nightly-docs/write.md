@@ -27,7 +27,8 @@ Read src/lib/content/contributing/writing-docs.md and follow its
 front matter, links, callout and writing conventions. This task targets
 src/lib/content/ here, even though AGENTS.md says fixes to the live Hugo site go
 to site/ in OME.
-Use /ome/<section>/<page> links, never /ome/docs/ links or Hugo shortcodes.
+Link pages with relative .md paths, such as ../concepts/index.md, never
+absolute paths, site URLs or Hugo shortcodes.
 When completing a draft, update its redirects.json rewrittenFrom mapping with
 the last legacy site commit incorporated (inspect the supplied history/source
 and existing mappings; do not invent hashes). A new page must be listed in

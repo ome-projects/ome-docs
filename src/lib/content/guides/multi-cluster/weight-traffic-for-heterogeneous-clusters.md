@@ -13,7 +13,7 @@ Multi-cluster routing is alpha, still in development, and off by default. Its AP
 
 - A control-plane cluster with OME in the namespace `ome`, and `kubectl` access to it. Its `ome-resources` values set `ome.multicluster.enabled=true` and `ome.multicluster.role=control-plane`, as in [Controller manager flags](../../reference/operate-ome/controller-manager-flags.md#multi-cluster), and `ome.multicluster.config.routing.enabled=true`, as in [Turn on routing](../../concepts/rollouts-and-traffic/traffic-map.md#turn-on-routing).
 - Two [WorkloadClusters](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-WorkloadCluster) with different accelerators, `worker-a` and `worker-b`.
-- The InferenceService `chat` in the namespace `prod` on the control-plane cluster, [eligible for routing](../../concepts/rollouts-and-traffic/traffic-map.md#turn-on-routing), with [`spec.placement.mode`](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-PlacementSpec) `All` or `Split`. Once it's placed on both workload clusters, `kubectl get trafficmap chat -n prod -o jsonpath='{.spec.entries[*].cluster}'` prints `worker-a worker-b`.
+- The InferenceService `chat` in the namespace `prod` on the control-plane cluster, [eligible for routing](../../concepts/rollouts-and-traffic/traffic-map.md#turn-on-routing), with [`spec.placement.mode`](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-PlacementSpec) `All` or `Split`, and the `spec.deploymentMode: OMENative` that [placement needs](../../concepts/rollouts-and-traffic/traffic-map.md#placement-needs-omenative). Once it's placed on both workload clusters, `kubectl get trafficmap chat -n prod -o jsonpath='{.spec.entries[*].cluster}'` prints `worker-a worker-b`.
 - How many requests one replica serves on each workload cluster at the same latency target, measured for example with a [BenchmarkJob](../../concepts/serving/benchmarks.md) against the cluster's endpoint.
 
 </div>
@@ -49,6 +49,7 @@ metadata:
   name: chat
   namespace: prod
 spec:
+  deploymentMode: OMENative
   model:
     name: llama-3-1-8b-instruct
   runtime:

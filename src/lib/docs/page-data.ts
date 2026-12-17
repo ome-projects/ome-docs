@@ -37,13 +37,13 @@ export interface DocPageContext {
 	registry: Registry;
 	nav: readonly NavSection[];
 	redirects: readonly RedirectEntry[];
-	/** Latest release tag, such as `v1.2.2`, or null when GitHub is unreachable. */
+	/** Latest release tag, such as `v1.2.2`, or null when the build couldn't reach GitHub. */
 	latestRelease: string | null;
 }
 
 /**
- * Builds a doc page's server data. Since labels are applied per request, here
- * and to the body in the universal load, so a release needs no redeploy.
+ * Builds a doc page's server data. Its since labels, and the body's in the
+ * universal load, are against the latest release as of the build.
  */
 export function docPageData(
 	page: PageMeta,
