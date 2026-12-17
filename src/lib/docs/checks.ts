@@ -153,3 +153,32 @@ export function checkExampleModels(
 	}
 	return errors;
 }
+
+/** A page's prose length, as the content checks count it. */
+export interface PageLength {
+	path: string;
+	words: number;
+	generated: boolean;
+}
+
+/**
+ * Pages that aren't generated stay within `limit` words of prose, or within
+ * their own cap in `caps`, so long pages get split rather than grown.
+ */
+export function checkPageLengths(
+	pages: readonly PageLength[],
+	limit: number,
+	caps: ReadonlyMap<string, number>
+): string[] {
+	const errors: string[] = [];
+	for (const { path, words, generated } of pages) {
+		if (generated) continue;
+		const cap = caps.get(path) ?? limit;
+		if (words > cap) {
+			errors.push(
+				`${path}: ${words} words of prose, over its limit of ${cap}; split the page by task, as the Writing docs page describes`
+			);
+		}
+	}
+	return errors;
+}

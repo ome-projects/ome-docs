@@ -1,8 +1,11 @@
 import { getGitHubRepoStats } from '$lib/server/github';
 import type { LayoutServerLoad } from './$types';
 
-export const load: LayoutServerLoad = async ({ platform }) => {
-	const github = await getGitHubRepoStats(platform);
+// Every page is built ahead of time, with the GitHub stats as of the build.
+export const prerender = true;
+
+export const load: LayoutServerLoad = async () => {
+	const github = await getGitHubRepoStats();
 
 	return { github };
 };

@@ -37,8 +37,10 @@
 		isHome && !solid && !menuOpen && $heroShaderEnergy >= SHADER_BACKING_ENERGY
 	);
 
-	// SvelteKit sets page.error while it shows +error.svelte, such as the 404 page.
-	const errorPage = $derived($page.error !== null);
+	// SvelteKit sets page.error while it shows +error.svelte, such as the 404 page. The
+	// prerendered 404 route, which Cloudflare serves at an address that has no page,
+	// sets notFound instead: in the browser, page.route is the route of the address.
+	const errorPage = $derived($page.error !== null || $page.data.notFound === true);
 
 	function closeMenu() {
 		menuOpen = false;
