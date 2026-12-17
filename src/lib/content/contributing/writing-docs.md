@@ -504,9 +504,9 @@ The badge compares the version with the latest release on GitHub:
 |---|---|
 | Unreleased: coming in v1.3 | v1.3 is newer than the latest release. |
 | New in v1.3 | v1.3 is the latest release, or older. |
-| Since v1.3 | The site can't fetch the latest release. |
+| Since v1.3 | The build couldn't fetch the latest release. |
 
-The site compares the versions on each request, so the labels change when a release ships, without a rebuild.
+The labels are set when the site is built. It's rebuilt every day, so they change within a day of a release.
 
 ### Changed behavior
 
@@ -524,6 +524,8 @@ When `main` changes how something works, also say what the latest release does, 
 - [Weight traffic for heterogeneous clusters](../guides/multi-cluster/weight-traffic-for-heterogeneous-clusters.md)
 - [Publish a global endpoint](../guides/multi-cluster/publish-a-global-endpoint.md)
 - [Tune routing capacity polling](../guides/multi-cluster/tune-routing-capacity-polling.md)
+- [Multi-cluster overview](../guides/multi-cluster/overview.md)
+- [Set up multi-cluster serving](../guides/multi-cluster/set-up-multi-cluster.md)
 
 A preview page shows a Preview badge and an In development callout, so don't write your own. Pages that mention InferenceReplica don't get the preview marking, and don't call it alpha: InferenceReplica backs single-cluster [OMENative](../concepts/omenative/overview.md), which isn't alpha. Only the multi-cluster routing built on it is.
 

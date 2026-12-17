@@ -213,9 +213,17 @@ The OME scheduler and Alfred are alpha. Their configuration and behavior can cha
 
 ## Multi-cluster
 
-Multi-cluster placement and routing are alpha, still in development, and off by default. Fields and behavior can change between releases. [Turn on routing](../concepts/rollouts-and-traffic/traffic-map.md#turn-on-routing) before you follow these guides.
+Multi-cluster placement and routing are alpha, still in development, and off by default. Fields and behavior can change between releases. Start with the overview and the setup guide. The other guides also need [routing turned on](../concepts/rollouts-and-traffic/traffic-map.md#turn-on-routing).
 
 <div class="grid cards" markdown>
+
+-   **[Multi-cluster overview](multi-cluster/overview.md)**
+
+    Learn how alpha multi-cluster serving places one InferenceService on several workload clusters and splits its traffic across them, and find every multi-cluster page in the order you need it.
+
+-   **[Set up multi-cluster serving](multi-cluster/set-up-multi-cluster.md)**
+
+    Run OME's alpha control-plane role on one cluster, register each workload cluster there with a WorkloadCluster and a kubeconfig Secret, and check that OME reports it Ready.
 
 -   **[Publish a global endpoint](multi-cluster/publish-a-global-endpoint.md)**
 

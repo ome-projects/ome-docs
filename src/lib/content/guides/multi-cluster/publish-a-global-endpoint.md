@@ -17,7 +17,7 @@ Multi-cluster serving, routing and publishing are alpha, still in development, a
 - A Gateway for the global hostnames, here `global` in `gateway-system`, with an HTTP listener on port 80 whose hostname is `*.global.example.com` or unset. DNS records, such as a wildcard, point the hostnames at it, and the listener's `allowedRoutes` admits routes from `prod`: by default, a listener admits only its Gateway's namespace.
 - Two registered [WorkloadClusters](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-WorkloadCluster), here `worker-a` and `worker-b`.
 - On each, OME's ingress creation turned on, with Gateway API routes, per-service subdomains and a domain of its own, as in [Switch schemes cluster-wide](../networking/gateway-host-schemes.md#switch-schemes-cluster-wide). The control-plane Gateway has to reach `chat` there on port 80, at `http://chat.prod.worker-a.example.com/` and `http://chat.prod.worker-b.example.com/`. If it can't resolve those hostnames, see [EndpointSlice fallback](#endpointslice-fallback).
-- The InferenceService `chat` in `prod`, with no router or decoder, and [eligible for routing](../../concepts/rollouts-and-traffic/traffic-map.md#turn-on-routing). Its [`spec.placement.mode`](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-PlacementSpec) is `All` or `Split`, because the default, `Single`, places it on one workload cluster. Once it's placed on both workload clusters, `kubectl get trafficmap chat -n prod -o jsonpath='{.spec.entries[*].cluster}'` prints `worker-a worker-b`.
+- The InferenceService `chat` in `prod`, with no router or decoder, and [eligible for routing](../../concepts/rollouts-and-traffic/traffic-map.md#turn-on-routing). Its [`spec.placement.mode`](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-PlacementSpec) is `All` or `Split`, because the default, `Single`, places it on one workload cluster. It sets `spec.deploymentMode: OMENative`, which [placement needs](../../concepts/rollouts-and-traffic/traffic-map.md#placement-needs-omenative). Once it's placed on both workload clusters, `kubectl get trafficmap chat -n prod -o jsonpath='{.spec.entries[*].cluster}'` prints `worker-a worker-b`.
 
 </div>
 
@@ -42,6 +42,8 @@ ome:
     enabled: true
     role: control-plane
     config:
+      placement:
+        memberOperatorNamespace: ome
       endpoint:
         globalGateway: gateway-system/global
         backendPort: 80
@@ -52,7 +54,7 @@ ome:
         enabled: true
 ```
 
-Keep the other values that you installed with, such as a probe from [Configure routing health probes](routing-health-probes.md), in the same file. Otherwise `helm upgrade` sets them back to the chart's defaults.
+Every control plane also sets [`placement.memberOperatorNamespace`](../operate-ome/configure-the-controller.md#opt-in-to-capacity-based-placement), the namespace that OME runs in on the workload clusters: the chart refuses to render the control-plane role without it. Keep the other values that you installed with, such as a probe from [Configure routing health probes](routing-health-probes.md), in the same file. Otherwise `helm upgrade` sets them back to the chart's defaults.
 
 | Value | Default | What it sets |
 | --- | --- | --- |

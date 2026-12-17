@@ -30,8 +30,8 @@ const SINCE_BADGE = /<span class="doc-since" data-since="(v\d+\.\d+)">[^<]*<\/sp
 
 /**
  * Rewrites the heading badges the renderer emits, labeling each against the
- * latest release. Runs per request, so no redeploy is needed when a release
- * ships.
+ * latest release. Pages are prerendered, so this runs when the site builds,
+ * and a new release shows with the next build.
  */
 export function applySinceLabels(html: string, latestRelease: string | null): string {
 	return html.replace(SINCE_BADGE, (_match, since: string) => {
