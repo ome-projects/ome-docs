@@ -58,8 +58,9 @@ export function omeMarkdown({ basePath, contentDir, staticDir }: OmeMarkdownOpti
 						: entry.page.searchText;
 			return `export default ${JSON.stringify(value)};`;
 		},
-		// Only server code imports pages, so an edit reloads the SSR modules
-		// but never reaches the browser. Reload the browser too.
+		// The browser imports the HTML of the pages it has shown, but titles,
+		// the sidebar and the rest of the metadata come from the server load.
+		// Reload the browser on every page edit, so either change shows.
 		hotUpdate({ file }) {
 			if (this.environment.name !== 'client' || !file.endsWith('.md')) return;
 			const rel = relative(contentDir, file);

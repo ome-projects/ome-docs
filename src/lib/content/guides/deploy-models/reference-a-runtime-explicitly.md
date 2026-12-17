@@ -13,14 +13,14 @@ When an [InferenceService](../../concepts/serving/inference-services.md) names a
 
 OME uses the runtime you name even when the runtime doesn't declare support for the model, and [warns you](#what-ome-checks-when-you-apply).
 
-The steps below serve the ClusterBaseModel `llama-3-2-1b-instruct` with the [ClusterServingRuntime](../../concepts/runtimes/serving-runtimes.md) `srt-llama-3-2-1b-instruct`, then check which runtime OME used.
+The steps below serve the ClusterBaseModel `qwen3-0-6b` with the [ClusterServingRuntime](../../concepts/runtimes/serving-runtimes.md) `srt-qwen3-0-6b`, then check which runtime OME used.
 
 <div class="prerequisites" markdown>
 
 - OME installed with the model agent turned on, as [Install OME](../../getting-started/install.md#step-3-install-ome) shows, and `kubectl` access to the cluster.
-- A namespace `llama-demo`. To create it, run `kubectl create namespace llama-demo`.
-- The ClusterBaseModel `llama-3-2-1b-instruct` from the [pre-configured models](../../getting-started/pre-configured-models.md), with `Ready` in the `READY` column of `kubectl get clusterbasemodel llama-3-2-1b-instruct`. It's gated on Hugging Face, so the model agent needs your token: see [Credentials](../../concepts/models/base-models.md#credentials).
-- The ClusterServingRuntime `srt-llama-3-2-1b-instruct`, which `kubectl get clusterservingruntime srt-llama-3-2-1b-instruct` lists. If it's missing, apply [`config/runtimes/srt/meta/llama-3-2-1b-instruct-rt.yaml`](https://github.com/ome-projects/ome/blob/main/config/runtimes/srt/meta/llama-3-2-1b-instruct-rt.yaml) from a clone of the OME repository.
+- A namespace `ome-demo`. To create it, run `kubectl create namespace ome-demo`.
+- The ClusterBaseModel `qwen3-0-6b` from [Serve your first model](../../getting-started/serve-your-first-model.md) or the [pre-configured models](../../getting-started/pre-configured-models.md), with `Ready` in the `READY` column of `kubectl get clusterbasemodel qwen3-0-6b`.
+- The ClusterServingRuntime `srt-qwen3-0-6b`, which `kubectl get clusterservingruntime srt-qwen3-0-6b` lists. If it's missing, apply [`config/runtimes/srt/Qwen/qwen3-0-6b-rt.yaml`](https://github.com/ome-projects/ome/blob/main/config/runtimes/srt/Qwen/qwen3-0-6b-rt.yaml) from a clone of the OME repository.
 - A node with an NVIDIA GPU, 10 CPUs and 30 GiB of memory free, for the runtime's requests. The runtime's SGLang image is built for amd64.
 
 </div>
@@ -35,31 +35,31 @@ OME uses the runtime without a warning when:
 
 [Supported model formats](../../concepts/runtimes/serving-runtimes.md#supported-model-formats) has the full rules.
 
-`srt-llama-3-2-1b-instruct` sets `autoSelect: false`, so OME never picks it on its own, and you have to name it. Since v1.3, [`kubectl ome runtime explain`](../../reference/kubectl-ome/runtime.md#explain) lists the runtimes that OME considers for a model, whether it can choose each one, and why.
+`srt-qwen3-0-6b` sets `autoSelect: false`, so OME never picks it on its own, and you have to name it. Since v1.3, [`kubectl ome runtime explain`](../../reference/kubectl-ome/runtime.md#explain) lists the runtimes that OME considers for a model, whether it can choose each one, and why.
 
 Compare what OME recorded for the model with what the runtime declares. The commands leave out the format version, which is `1.0.0` on both sides:
 
 ```bash
-kubectl get clusterbasemodel llama-3-2-1b-instruct \
+kubectl get clusterbasemodel qwen3-0-6b \
   -o custom-columns=ARCHITECTURE:.spec.modelArchitecture,FORMAT:.spec.modelFormat.name,FRAMEWORK:.spec.modelFramework.name,VERSION:.spec.modelFramework.version
 ```
 
 ```output
 ARCHITECTURE       FORMAT        FRAMEWORK      VERSION
-LlamaForCausalLM   safetensors   transformers   4.45.0.dev0
+Qwen3ForCausalLM   safetensors   transformers   4.51.0
 ```
 
 ```bash
-kubectl get clusterservingruntime srt-llama-3-2-1b-instruct \
+kubectl get clusterservingruntime srt-qwen3-0-6b \
   -o 'custom-columns=NAME:.metadata.name,DISABLED:.spec.disabled,ARCHITECTURE:.spec.supportedModelFormats[*].modelArchitecture,FORMAT:.spec.supportedModelFormats[*].modelFormat.name,FRAMEWORK:.spec.supportedModelFormats[*].modelFramework.name,VERSION:.spec.supportedModelFormats[*].modelFramework.version,MIN:.spec.modelSizeRange.min,MAX:.spec.modelSizeRange.max'
 ```
 
 ```output
-NAME                        DISABLED   ARCHITECTURE       FORMAT        FRAMEWORK      VERSION       MIN    MAX
-srt-llama-3-2-1b-instruct   false      LlamaForCausalLM   safetensors   transformers   4.45.0.dev0   500M   2B
+NAME             DISABLED   ARCHITECTURE       FORMAT        FRAMEWORK      VERSION   MIN    MAX
+srt-qwen3-0-6b   false      Qwen3ForCausalLM   safetensors   transformers   4.51.0    0.5B   1B
 ```
 
-The two match. To compare other runtimes, leave out the runtime's name, or use `servingruntimes -n llama-demo` for the ServingRuntimes in the namespace.
+The two match. To compare other runtimes, leave out the runtime's name, or use `servingruntimes -n ome-demo` for the ServingRuntimes in the namespace.
 
 ## Step 2: Name the runtime in the InferenceService
 
@@ -69,19 +69,19 @@ Set `spec.runtime.name` to the runtime's name:
 apiVersion: ome.io/v1beta1
 kind: InferenceService
 metadata:
-  name: llama-3-2-1b-instruct
-  namespace: llama-demo
+  name: qwen3-0-6b
+  namespace: ome-demo
 spec:
   model:
-    name: llama-3-2-1b-instruct
+    name: qwen3-0-6b
   runtime:
-    name: srt-llama-3-2-1b-instruct
+    name: srt-qwen3-0-6b
   engine:
     minReplicas: 1
     maxReplicas: 1
 ```
 
-To serve a BaseModel in `llama-demo` instead, add `kind: BaseModel` under `spec.model`, and run Step 1's first command with `basemodel -n llama-demo`. To move an InferenceService that already exists to the runtime, add the same `runtime` field to its manifest.
+To serve a BaseModel in `ome-demo` instead, add `kind: BaseModel` under `spec.model`, and run Step 1's first command with `basemodel -n ome-demo`. To move an InferenceService that already exists to the runtime, add the same `runtime` field to its manifest.
 
 `spec.runtime` also takes these fields:
 
@@ -100,7 +100,7 @@ kubectl apply -f isvc.yaml
 ```
 
 ```output
-inferenceservice.ome.io/llama-3-2-1b-instruct created
+inferenceservice.ome.io/qwen3-0-6b created
 ```
 
 !!! tip
@@ -109,11 +109,11 @@ inferenceservice.ome.io/llama-3-2-1b-instruct created
 Wait for the InferenceService to become ready:
 
 ```bash
-kubectl wait --for=condition=Ready inferenceservice/llama-3-2-1b-instruct -n llama-demo --timeout=30m
+kubectl wait --for=condition=Ready inferenceservice/qwen3-0-6b -n ome-demo --timeout=30m
 ```
 
 ```output
-inferenceservice.ome.io/llama-3-2-1b-instruct condition met
+inferenceservice.ome.io/qwen3-0-6b condition met
 ```
 
 ## Step 3: Check the runtime OME used
@@ -121,25 +121,25 @@ inferenceservice.ome.io/llama-3-2-1b-instruct condition met
 The `RUNTIME` column of `kubectl get inferenceservice` shows the name you asked for. To see the runtime that OME built the serving pods from, read their `serving-runtime` label:
 
 ```bash
-kubectl get pods -n llama-demo -l ome.io/inferenceservice=llama-3-2-1b-instruct \
+kubectl get pods -n ome-demo -l ome.io/inferenceservice=qwen3-0-6b \
   -o custom-columns=COMPONENT:.metadata.labels.component,RUNTIME:.metadata.labels.serving-runtime
 ```
 
 ```output
 COMPONENT   RUNTIME
-engine      srt-llama-3-2-1b-instruct
+engine      srt-qwen3-0-6b
 ```
 
-The label holds the runtime's name, not its kind. Since v1.3, `kubectl ome runtime effective llama-3-2-1b-instruct -n llama-demo` shows the kind too, as `CSR/srt-llama-3-2-1b-instruct`. It also shows the pin and drift, and with `-o json` or `-o yaml`, the runtime selection and inheritance. See [kubectl ome runtime](../../reference/kubectl-ome/runtime.md#effective).
+The label holds the runtime's name, not its kind. Since v1.3, `kubectl ome runtime effective qwen3-0-6b -n ome-demo` shows the kind too, as `CSR/srt-qwen3-0-6b`. It also shows the pin and drift, and with `-o json` or `-o yaml`, the runtime selection and inheritance. See [kubectl ome runtime](../../reference/kubectl-ome/runtime.md#effective).
 
 Last, check for `RuntimeCompatibilityAdvisory` events, which OME records when the runtime doesn't declare support for the model. This runtime does, so there are none:
 
 ```bash
-kubectl get events -n llama-demo --field-selector involvedObject.name=llama-3-2-1b-instruct,reason=RuntimeCompatibilityAdvisory
+kubectl get events -n ome-demo --field-selector involvedObject.name=qwen3-0-6b,reason=RuntimeCompatibilityAdvisory
 ```
 
 ```output
-No resources found in llama-demo namespace.
+No resources found in ome-demo namespace.
 ```
 
 ## How OME resolves the name
@@ -159,15 +159,15 @@ Since v1.3, the admission webhook checks the runtime and the model when you crea
 
 ### kubectl prints a `does not declare support` warning {#what-ome-checks-when-you-apply}
 
-The runtime doesn't declare support for the model, or doesn't accept the InferenceService's accelerator class or deployment mode. The text in parentheses says what differs. For example, if the model's `config.json` had `"transformers_version": "4.46.0"`, OME would record the framework version `4.46.0`, while this runtime declares `4.45.0.dev0`:
+The runtime doesn't declare support for the model, or doesn't accept the InferenceService's accelerator class or deployment mode. The text in parentheses says what differs. For example, if the model's `config.json` had `"transformers_version": "4.52.0"`, OME would record the framework version `4.52.0`, while this runtime declares `4.51.0`:
 
 ```bash
 kubectl apply -f isvc.yaml
 ```
 
 ```output
-Warning: runtime "srt-llama-3-2-1b-instruct" does not declare support for model "llama-3-2-1b-instruct" (runtime srt-llama-3-2-1b-instruct does not support model safetensors: model format 'mt:safetensors:1.0.0:LlamaForCausalLM:transformers:4.46.0' not in supported formats: framework version mismatch (model=4.46.0, runtime=4.45.0.dev0)); proceeding because the runtime was named explicitly
-inferenceservice.ome.io/llama-3-2-1b-instruct created
+Warning: runtime "srt-qwen3-0-6b" does not declare support for model "qwen3-0-6b" (runtime srt-qwen3-0-6b does not support model safetensors: model format 'mt:safetensors:1.0.0:Qwen3ForCausalLM:transformers:4.52.0' not in supported formats: framework version mismatch (model=4.52.0, runtime=4.51.0)); proceeding because the runtime was named explicitly
+inferenceservice.ome.io/qwen3-0-6b created
 ```
 
 OME serves the model with the runtime anyway. If the runtime can't load the model, the serving pods don't become ready: name a runtime that declares the model instead. While the InferenceService follows the live runtime, OME also records a `RuntimeCompatibilityAdvisory` event with the same details, which the last command in [Step 3](#step-3-check-the-runtime-ome-used) lists.
@@ -178,7 +178,7 @@ OME serves the model with the runtime anyway. If the runtime can't load the mode
 
 | The message includes | Cause and fix |
 | --- | --- |
-| `srt-llama-3-2-1b-instruct not found in namespace llama-demo` | No runtime has the name, or with `kind: ServingRuntime`, no ServingRuntime in `llama-demo` has it. Create the runtime first, or fix `spec.runtime`. |
+| `srt-qwen3-0-6b not found in namespace ome-demo` | No runtime has the name, or with `kind: ServingRuntime`, no ServingRuntime in `ome-demo` has it. Create the runtime first, or fix `spec.runtime`. |
 | `is disabled` | The runtime or the model sets `disabled: true`. Set it to `false`, or name another. |
 | `no model cache provider is configured for sharded model loading` | The model sets `distribution: Sharded`, which OME can't serve yet. See [Distribution](../../concepts/models/base-models.md#distribution). |
 
@@ -189,13 +189,13 @@ OME serves the model with the runtime anyway. If the runtime can't load the mode
 Since v1.3, if you delete the runtime while the InferenceService follows it, OME records a `RuntimeNotFound` event and sets the `RuntimeReady` condition to `False`. It stops updating the serving workload, but running pods keep serving. `RuntimeReady` doesn't count toward `Ready`, so the InferenceService stays `Ready` while they serve:
 
 ```bash
-kubectl get inferenceservice llama-3-2-1b-instruct -n llama-demo \
+kubectl get inferenceservice qwen3-0-6b -n ome-demo \
   -o 'custom-columns=STATUS:.status.conditions[?(@.type=="RuntimeReady")].status,REASON:.status.conditions[?(@.type=="RuntimeReady")].reason,MESSAGE:.status.conditions[?(@.type=="RuntimeReady")].message'
 ```
 
 ```output
 STATUS   REASON            MESSAGE
-False    RuntimeNotFound   runtime srt-llama-3-2-1b-instruct not found in namespace llama-demo or at cluster scope
+False    RuntimeNotFound   runtime srt-qwen3-0-6b not found in namespace ome-demo or at cluster scope
 ```
 
 To recover, recreate the runtime, or point `spec.runtime.name` at one that exists. OME then resumes updating the workload, and sets `RuntimeReady` to `True` with the reason `RuntimeResolved`. Until then, the webhook rejects every update to the InferenceService, even a label change, unless the update names a runtime that exists. You can still delete the InferenceService.
@@ -211,11 +211,11 @@ If you disable a runtime that the InferenceService follows, OME records a `Runti
 Delete the InferenceService:
 
 ```bash
-kubectl delete inferenceservice llama-3-2-1b-instruct -n llama-demo
+kubectl delete inferenceservice qwen3-0-6b -n ome-demo
 ```
 
 ```output
-inferenceservice.ome.io "llama-3-2-1b-instruct" deleted from llama-demo namespace
+inferenceservice.ome.io "qwen3-0-6b" deleted from ome-demo namespace
 ```
 
 The model and the runtime stay, for other InferenceServices to use.
