@@ -1,7 +1,9 @@
+import MiniSearch from 'minisearch';
 import { describe, expect, it } from 'vitest';
 import { renderPage } from '../markdown/render';
-import { buildSearchIndex } from './search';
-import type { NavSection } from './types';
+import { buildSearchIndex, serializeSearchIndex } from './search';
+import { indexOptions } from './search-options';
+import type { NavSection, SearchEntry } from './types';
 
 const render = (path: string, source: string) =>
 	renderPage(source, { path, basePath: '/ome', assetExists: () => false });
@@ -71,5 +73,30 @@ describe('buildSearchIndex', () => {
 		const [entry] = await buildSearchIndex([reference.meta], [], async () => reference.searchText);
 
 		expect(entry.generated).toBe(true);
+	});
+});
+
+describe('serializeSearchIndex', () => {
+	it('stores the fields that results and ranking use, and not the text', async () => {
+		const reference = render(
+			'reference/api/ome.v1beta1.md',
+			'---\ntitle: OME API\ndescription: The API types.\ngenerated: true\n---\n\n## BaseModel\n\nA model.\n'
+		);
+		const entries = await buildSearchIndex([reference.meta], [], async () => reference.searchText);
+
+		const index = MiniSearch.loadJSON<SearchEntry>(serializeSearchIndex(entries), indexOptions);
+
+		expect(index.getStoredFields('reference/api/ome.v1beta1')).toEqual({
+			route: 'reference/api/ome.v1beta1',
+			title: 'OME API',
+			sectionLabel: 'reference',
+			group: null,
+			description: 'The API types.',
+			status: null,
+			generated: true
+		});
+		expect(index.search('basemodel').map((result) => result.id)).toEqual([
+			'reference/api/ome.v1beta1'
+		]);
 	});
 });

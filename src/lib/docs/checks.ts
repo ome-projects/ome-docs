@@ -119,6 +119,41 @@ export function checkSearchIndex(
 	return errors;
 }
 
+const FENCE_OPEN = /^\s*(`{3,}|~{3,})\s*(\w*)/;
+
+/**
+ * YAML examples don't use Llama models, except on the pages in `allowed`,
+ * which still have to move to the example models. `sources` maps content
+ * paths to their Markdown.
+ */
+export function checkExampleModels(
+	sources: ReadonlyMap<string, string>,
+	allowed: ReadonlySet<string>
+): string[] {
+	const errors: string[] = [];
+	for (const [path, source] of sources) {
+		if (allowed.has(path)) continue;
+		const lines = source.split('\n');
+		for (let i = 0; i < lines.length; i++) {
+			const open = FENCE_OPEN.exec(lines[i]);
+			if (!open) continue;
+			const marker = open[1];
+			const closer = new RegExp(`^\\s*\\${marker[0]}{${marker.length},}\\s*$`);
+			let end = i + 1;
+			while (end < lines.length && !closer.test(lines[end])) end++;
+			const language = open[2].toLowerCase();
+			const body = lines.slice(i + 1, end).join('\n');
+			if ((language === 'yaml' || language === 'yml') && /llama/i.test(body)) {
+				errors.push(
+					`${path}:${i + 1}: a YAML example uses a Llama model; use the example models from the Writing docs page`
+				);
+			}
+			i = end;
+		}
+	}
+	return errors;
+}
+
 /** A page's prose length, as the content checks count it. */
 export interface PageLength {
 	path: string;

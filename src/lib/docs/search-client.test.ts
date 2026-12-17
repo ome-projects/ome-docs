@@ -1,5 +1,8 @@
+import MiniSearch from 'minisearch';
 import { describe, expect, it, vi } from 'vitest';
+import { serializeSearchIndex } from './search';
 import { createSearch, loadSearch } from './search-client';
+import { GENERATED_PAGE_BOOST, indexOptions } from './search-options';
 import type { SearchEntry } from './types';
 
 const entry = (route: string, title: string, body: string, headings = ''): SearchEntry => ({
@@ -16,12 +19,16 @@ const entry = (route: string, title: string, body: string, headings = ''): Searc
 	generated: false
 });
 
+// Indexes the entries the way the build does, and loads the index the way the browser does.
+const load = (entries: readonly SearchEntry[]) =>
+	MiniSearch.loadJSON<SearchEntry>(serializeSearchIndex(entries), indexOptions);
+
 const entries = [
 	entry('guides/pause', 'Pause and resume a rollout', 'Stop a rollout partway through.'),
 	entry('guides/pvc', 'Serve models from a PVC', 'Mount a persistent volume claim.'),
 	entry('concepts/storage', 'Model storage', 'Where weights live.', 'Persistent volumes')
 ];
-const search = createSearch(entries);
+const search = createSearch(load(entries));
 
 describe('createSearch', () => {
 	it('ranks title matches above body matches', () => {
@@ -53,10 +60,19 @@ describe('createSearch', () => {
 			),
 			generated: true
 		};
-		expect(createSearch([...entries, reference])('rollout').map((hit) => hit.route)).toEqual([
+		expect(createSearch(load([...entries, reference]))('rollout').map((hit) => hit.route)).toEqual([
 			'guides/pause',
 			'reference/api'
 		]);
+	});
+
+	it('scales the scores of generated pages by GENERATED_PAGE_BOOST', () => {
+		const page = entry('guides/rollout', 'Rollout', 'Roll out a change.');
+		const copy = { ...page, id: 'reference/api', route: 'reference/api', generated: true };
+		const [first, second] = load([page, copy]).search('rollout');
+		expect(first.id).toBe('guides/rollout');
+		expect(second.id).toBe('reference/api');
+		expect(second.score).toBeCloseTo(first.score * GENERATED_PAGE_BOOST, 10);
 	});
 
 	it('matches prefixes and typos', () => {
@@ -95,7 +111,7 @@ describe('loadSearch', () => {
 		const failing = vi.fn(async () => new Response('', { status: 503 }));
 		await expect(loadSearch('/ome', failing)).rejects.toThrow(/503/);
 
-		const working = vi.fn(async () => Response.json(entries));
+		const working = vi.fn(async () => new Response(serializeSearchIndex(entries)));
 		const loaded = await loadSearch('/ome', working);
 		await loadSearch('/ome', working);
 		expect(working).toHaveBeenCalledTimes(1);

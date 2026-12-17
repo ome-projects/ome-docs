@@ -1,4 +1,5 @@
-import MiniSearch from 'minisearch';
+import type MiniSearch from 'minisearch';
+import { indexOptions } from './search-options';
 import type { SearchEntry } from './types';
 
 export type SearchHit = Pick<
@@ -8,27 +9,8 @@ export type SearchHit = Pick<
 
 export type Search = (query: string, limit?: number) => SearchHit[];
 
-// A generated page's scores are scaled by this. The API reference is many times
-// longer than any other page, and each of its type names that starts with a query
-// word, such as RolloutPolicy for "rollout", adds a prefix match. It outranked
-// pages whose titles match.
-const GENERATED_PAGE_BOOST = 0.4;
-
-/** Indexes entries for ranked search: all terms first, any term if that finds nothing. */
-export function createSearch(entries: readonly SearchEntry[]): Search {
-	const generated = new Set(entries.filter((entry) => entry.generated).map((entry) => entry.id));
-	const index = new MiniSearch<SearchEntry>({
-		fields: ['title', 'headings', 'description', 'body'],
-		storeFields: ['route', 'title', 'sectionLabel', 'group', 'description', 'status'],
-		searchOptions: {
-			boost: { title: 5, headings: 2, description: 2 },
-			boostDocument: (id: string) => (generated.has(id) ? GENERATED_PAGE_BOOST : 1),
-			prefix: true,
-			fuzzy: 0.2
-		}
-	});
-	index.addAll(entries);
-
+/** Searches a loaded index, ranked: all terms first, any term if that finds nothing. */
+export function createSearch(index: MiniSearch<SearchEntry>): Search {
 	return (query, limit = 20) => {
 		const text = query.trim();
 		if (text === '') return [];
@@ -47,14 +29,22 @@ export function createSearch(entries: readonly SearchEntry[]): Search {
 
 let loading: Promise<Search> | null = null;
 
-/** Fetches and indexes /search.json once per page load. A failed fetch is retried on the next call. */
+/**
+ * Fetches /search.json and loads the index once per page load. MiniSearch is
+ * imported then too, so pages don't load it until someone searches. A failed
+ * fetch is retried on the next call.
+ */
 export function loadSearch(base: string, fetcher: typeof fetch = fetch): Promise<Search> {
-	loading ??= fetcher(`${base}/search.json`)
-		.then((response) => {
+	loading ??= Promise.all([
+		import('minisearch'),
+		fetcher(`${base}/search.json`).then((response) => {
 			if (!response.ok) throw new Error(`search index request failed: ${response.status}`);
-			return response.json() as Promise<SearchEntry[]>;
+			return response.text();
 		})
-		.then(createSearch)
+	])
+		.then(([{ default: MiniSearch }, json]) =>
+			createSearch(MiniSearch.loadJSON<SearchEntry>(json, indexOptions))
+		)
 		.catch((error: unknown) => {
 			loading = null;
 			throw error;

@@ -22,6 +22,17 @@ export const site = {
 export const repoUrl = `https://github.com/${site.repo}`;
 export const docsRepoUrl = `https://github.com/${site.docsRepo}`;
 
+const siteOrigin = new URL(site.url).origin;
+
+/**
+ * The canonical URL of a path as the site serves it, such as `/docs/` for the
+ * home page or `/docs/guides`: the same path on the production origin, so a
+ * page reached through another host names the production address.
+ */
+export function canonicalUrl(pathname: string): string {
+	return `${siteOrigin}${pathname}`;
+}
+
 /** GitHub editor URL for a content path such as `guides/index.md`. */
 export function editUrl(path: string): string {
 	return `${docsRepoUrl}/edit/${site.branch}/${site.contentDir}/${path}`;

@@ -3010,7 +3010,7 @@ LastReadyTime is the latest time an instance first served its target version.
 
 </td></tr>
 <tr><td><code>servedInstances</code></td>
-<td><a href="#ome-io-v1beta1-[]sigs-k8s-io-ome-pkg-apis-ome-v1beta1-CanaryInstanceRange"><code>map[ComponentType][]CanaryInstanceRange</code></a></td>
+<td><a href="#ome-io-v1beta1-CanaryInstanceRange"><code>map[ComponentType][]CanaryInstanceRange</code></a></td>
 <td>
 
 ServedInstances groups consecutive indexes for each component into sorted ranges.
