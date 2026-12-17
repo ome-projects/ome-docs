@@ -26,17 +26,10 @@ const pages = [
 	testPage('reference/api/ome.v1beta1.md', { title: 'OME API', generated: true, since: 'v1.3' })
 ];
 
-const html: Record<string, string> = {
-	'guides/index.md': '<p>Landing</p>',
-	'guides/deploy/a.md':
-		'<h2 id="x">X<span class="doc-since" data-since="v1.3">Since v1.3</span></h2>',
-	'reference/api/ome.v1beta1.md': '<p>API</p>'
-};
-
 const loaded: string[] = [];
 const registry = createRegistry(pages, async (path) => {
 	loaded.push(path);
-	return html[path] ?? '';
+	return '<p>Body</p>';
 });
 
 const redirects: RedirectEntry[] = [
@@ -49,15 +42,15 @@ const context = { registry, nav, redirects, latestRelease: 'v1.2.2' };
 const page = (path: string) => registry.getPageByPath(path)!;
 
 describe('docPageData', () => {
-	it('labels since badges against the latest release', async () => {
-		const data = await docPageData(page('guides/deploy/a.md'), context);
-		expect(data.html).toContain('class="doc-since doc-since--unreleased"');
-		expect(data.html).toContain('Unreleased: coming in v1.3');
-		expect(data.since).toBeNull();
+	it('leaves the body to the universal load', () => {
+		const data = docPageData(page('guides/deploy/a.md'), context);
+		expect(data).not.toHaveProperty('html');
+		expect(loaded).toEqual([]);
+		expect(data.latestRelease).toBe('v1.2.2');
 	});
 
-	it('places the page in its section', async () => {
-		const data = await docPageData(page('guides/deploy/a.md'), context);
+	it('places the page in its section', () => {
+		const data = docPageData(page('guides/deploy/a.md'), context);
 		expect(data.tree.landing?.route).toBe('guides');
 		expect(data.position).toMatchObject({
 			group: 'Deploy models',
@@ -66,8 +59,8 @@ describe('docPageData', () => {
 		});
 	});
 
-	it('sends only the metadata the page renders', async () => {
-		const data = await docPageData(page('guides/deploy/a.md'), context);
+	it('sends only the metadata the page renders', () => {
+		const data = docPageData(page('guides/deploy/a.md'), context);
 		expect(data.page).toEqual({
 			path: 'guides/deploy/a.md',
 			route: 'guides/deploy/a',
@@ -81,8 +74,8 @@ describe('docPageData', () => {
 		expect(data.description).toBe('About guides/deploy/a.md.');
 	});
 
-	it('links written pages to GitHub', async () => {
-		const data = await docPageData(page('guides/deploy/a.md'), context);
+	it('links written pages to GitHub', () => {
+		const data = docPageData(page('guides/deploy/a.md'), context);
 		expect(data.editUrl).toBe(
 			'https://github.com/ome-projects/ome-docs/edit/main/src/lib/content/guides/deploy/a.md'
 		);
@@ -92,11 +85,8 @@ describe('docPageData', () => {
 		expect(data.replaces).toEqual([]);
 	});
 
-	it('gives drafts no body and links the Hugo pages they replace', async () => {
-		loaded.length = 0;
-		const data = await docPageData(page('guides/deploy/b.md'), context);
-		expect(data.html).toBe('');
-		expect(loaded).toEqual([]);
+	it('links drafts to the Hugo pages they replace', () => {
+		const data = docPageData(page('guides/deploy/b.md'), context);
 		expect(data.replaces).toEqual([
 			{
 				old: 'tasks/b.md',
@@ -109,23 +99,23 @@ describe('docPageData', () => {
 		]);
 	});
 
-	it('hides the edit link on generated pages and labels page-level since', async () => {
-		const data = await docPageData(page('reference/api/ome.v1beta1.md'), context);
+	it('hides the edit link on generated pages and labels page-level since', () => {
+		const data = docPageData(page('reference/api/ome.v1beta1.md'), context);
 		expect(data.editUrl).toBeNull();
 		expect(data.sourceUrl).toContain('/reference/api/ome.v1beta1.md');
 		expect(data.since).toEqual({ state: 'unreleased', label: 'Unreleased: coming in v1.3' });
 	});
 
-	it('falls back to a neutral label when the latest release is unknown', async () => {
-		const data = await docPageData(page('reference/api/ome.v1beta1.md'), {
+	it('falls back to a neutral label when the latest release is unknown', () => {
+		const data = docPageData(page('reference/api/ome.v1beta1.md'), {
 			...context,
 			latestRelease: null
 		});
 		expect(data.since).toEqual({ state: 'unknown', label: 'Since v1.3' });
 	});
 
-	it('fails for a section missing from nav.ts', async () => {
+	it('fails for a section missing from nav.ts', () => {
 		const orphan = testPage('concepts/x.md');
-		await expect(docPageData(orphan, context)).rejects.toThrow('nav.ts has no section concepts');
+		expect(() => docPageData(orphan, context)).toThrow('nav.ts has no section concepts');
 	});
 });

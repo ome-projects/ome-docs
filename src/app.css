@@ -74,8 +74,9 @@ a {
 	text-decoration: none;
 }
 
-/* Hidden on screen, still read by screen readers. */
-.visually-hidden {
+/* Hidden on screen, still read by screen readers. The skip link shows while it has focus. */
+.visually-hidden,
+.skip-link:not(:focus) {
 	position: absolute;
 	width: 1px;
 	height: 1px;
@@ -85,6 +86,28 @@ a {
 	clip-path: inset(50%);
 	white-space: nowrap;
 	border: 0;
+}
+
+/* The first Tab stop on every page jumps past the header, and on docs pages the sidebar,
+   to the content. It sits above the sticky header, which would otherwise cover it. */
+.skip-link {
+	position: fixed;
+	top: 0.75rem;
+	left: 0.75rem;
+	z-index: 200;
+	padding: 0.625rem 1rem;
+	border-radius: 0.5rem;
+	background: var(--ome-surface);
+	box-shadow: 0 0.375rem 1.25rem rgba(0, 0, 0, 0.18);
+	color: var(--ome-accent);
+	font-size: 0.8125rem;
+	font-weight: 600;
+	line-height: 1.2;
+}
+
+.skip-link:focus-visible {
+	outline: 2px solid var(--ome-accent);
+	outline-offset: 2px;
 }
 
 .site-shell {
@@ -761,6 +784,13 @@ a {
 
 .site-main--docs {
 	color: var(--text-on-surface);
+}
+
+/* The skip link focuses main, or the content column on docs pages, so that the next Tab
+   starts there. A ring around the whole area would only distract. */
+.site-main:focus,
+.docs-layout-content:focus {
+	outline: none;
 }
 
 .site-main--docs:has(.docs-layout) {

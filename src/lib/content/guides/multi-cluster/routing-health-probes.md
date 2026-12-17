@@ -13,7 +13,7 @@ Multi-cluster routing is alpha, still in development, and off by default. Its AP
 
 - A control-plane cluster running OME v1.3 or later, installed with the `ome-resources` chart as the release `ome` in the namespace `ome`, with `ome.multicluster.enabled: true` and `ome.multicluster.role: control-plane`. You need Helm and `kubectl` access to it.
 - Workload clusters registered on the control plane as [WorkloadClusters](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-WorkloadCluster). The examples call them `worker-a` and `worker-b`.
-- The InferenceService `qwen3-0-6b` in the namespace `qwen3-0-6b` on the control plane, placed on both workload clusters. Step 2's manifest shows its `placement` block. `kubectl get inferenceservice qwen3-0-6b -n qwen3-0-6b -o jsonpath='{.status.placement.phase}'` prints `Placed`.
+- The InferenceService `qwen3-0-6b` in the namespace `qwen3-0-6b` on the control plane, placed on both workload clusters. Step 2's manifest shows its `placement` block, and the `deploymentMode: OMENative` that [placement needs](../../concepts/rollouts-and-traffic/traffic-map.md#placement-needs-omenative). `kubectl get inferenceservice qwen3-0-6b -n qwen3-0-6b -o jsonpath='{.status.placement.phase}'` prints `Placed`.
 - Network access from the controller's pods on the control plane to each workload cluster's endpoint for the InferenceService.
 
 </div>
@@ -44,6 +44,8 @@ ome:
     enabled: true
     role: control-plane
     config:
+      placement:
+        memberOperatorNamespace: ome
       routing:
         enabled: true
         probe:
@@ -58,7 +60,7 @@ ome:
           allFailedPolicy: PreserveTraffic
 ```
 
-Keep your other values in the same file: `helm upgrade` resets the values that aren't in it to the chart's defaults.
+Every control plane also sets [`placement.memberOperatorNamespace`](../operate-ome/configure-the-controller.md#opt-in-to-capacity-based-placement), the namespace that OME runs in on the workload clusters: the chart refuses to render the control-plane role without it. Keep your other values in the same file: `helm upgrade` resets the values that aren't in it to the chart's defaults.
 
 | Field | What it sets |
 | --- | --- |
@@ -110,6 +112,7 @@ metadata:
   name: qwen3-0-6b
   namespace: qwen3-0-6b
 spec:
+  deploymentMode: OMENative
   model:
     name: qwen3-0-6b
   runtime:

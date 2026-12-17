@@ -7,7 +7,9 @@
 	import { loadSearch, type Search } from '$lib/docs/search-client';
 	import { groupHits } from '$lib/ui/group-hits';
 
-	let query = $state($page.url.searchParams.get('q') ?? '');
+	// The page is prerendered, and prerendering can't read the query, so the
+	// field starts empty and takes ?q= from the address once the page mounts.
+	let query = $state('');
 	let search = $state<Search | null>(null);
 	let loading = $state(false);
 	let failed = $state(false);
@@ -31,7 +33,10 @@
 		);
 	}
 
-	onMount(load);
+	onMount(() => {
+		query = $page.url.searchParams.get('q') ?? '';
+		load();
+	});
 	onDestroy(() => clearTimeout(timer));
 
 	// Other navigations to this page, such as the search dialog's form or the back button,
