@@ -144,6 +144,8 @@ ome:
     enabled: true
     role: control-plane
     config:
+      placement:
+        memberOperatorNamespace: ome
       routing:
         enabled: true
         capacity:
@@ -157,7 +159,7 @@ ome:
           maxAge: 30s
 ```
 
-Keep your other values, such as a [routing health probe](routing-health-probes.md), in the same file: `helm upgrade` resets the values that aren't in it to the chart's defaults.
+Every control plane also sets [`placement.memberOperatorNamespace`](../operate-ome/configure-the-controller.md#opt-in-to-capacity-based-placement), the namespace that OME runs in on the workload clusters: the chart refuses to render the control-plane role without it. Keep your other values, such as a [routing health probe](routing-health-probes.md), in the same file: `helm upgrade` resets the values that aren't in it to the chart's defaults.
 
 | Field | What it sets |
 | --- | --- |
