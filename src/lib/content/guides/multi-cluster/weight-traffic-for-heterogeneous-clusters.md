@@ -162,7 +162,7 @@ The error message shows only in the manager's log. Read every replica's log:
 kubectl logs -n ome -l control-plane=ome-controller-manager --tail=-1 | grep 'validate routing policy'
 ```
 
-The log shows an error such as `validate routing policy: spec.routing.capacityFactors["worker-b"] must be positive, got "0"`. While it lasts, the TrafficMap and your gateway's route keep their last weights, and the map's `Published` condition turns `False` with reason `InvalidOwner`.
+The log shows an error such as `validate routing policy: spec.routing.capacityFactors["worker-b"] must be positive, got "0"`, and the publisher's own line, `TrafficMap waits for the rewrite that follows its owner's newer generation`. While the error lasts, the TrafficMap and your gateway's route keep their last weights, and the map's conditions keep their last state: a published map keeps `Published` `True`, so the generation mismatch above, not a condition, is what shows that the map has stopped following the service.
 
 Set a positive factor, or remove the key, and apply the file again. OME then builds the map from the fixed spec. For the other errors that stop the map, see [When the map stops updating](../../concepts/rollouts-and-traffic/traffic-map.md#where-it-comes-from).
 
