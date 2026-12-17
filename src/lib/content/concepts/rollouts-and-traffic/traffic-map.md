@@ -39,6 +39,18 @@ The validator enforces the rule whether or not the installation is multi-cluster
 
 To move a running service onto multi-cluster placement, off it, or to another mode, delete the InferenceService and recreate it with the `spec.placement` you want. Placement reads only the control-plane cluster's InferenceServices, so a service that moves onto it from another cluster is recreated on the control-plane cluster, with the block.
 
+## Placement needs OMENative
+
+Placed services run only on [OMENative](../omenative/overview.md): placement doesn't place a service on a workload cluster where the service's engine, or any other component, resolves to another [deployment mode](../architecture/deployment-modes.md), such as RawDeployment, the mode of a single-pod component that nothing opts in. Set `spec.deploymentMode: OMENative` on each InferenceService that you place, as [the example below](#how-a-split-placement-divides-the-replicas) does. Placement works out the mode with each workload cluster's own runtime, and a runtime that declares another mode for a component, in the `ome.io/deploymentMode` annotation of that component's config, wins over the field: see [How OME resolves the mode](../architecture/deployment-modes.md#how-ome-resolves-the-mode). The catalog runtimes declare none.
+
+The InferenceService's `PlacementBackendReady` condition reports the check:
+
+| Status | Reason | When |
+| --- | --- | --- |
+| `True` | `OMENativeResolved` | Every component resolves to OMENative on every workload cluster that placement checked. |
+| `False` | `UnsupportedPlacementBackend` | A component resolves to another mode on a cluster. The message names the cluster, the component and the mode, such as `cluster "cluster-b" backend: unsupported multicluster backend: multicluster placement requires OMENative engine; resolved backend is "RawDeployment"`. |
+| `Unknown` | `BackendUnknown` | Placement couldn't resolve a cluster's runtime, for example because the runtime isn't there. The message names the cluster and the error. |
+
 ## Read a TrafficMap
 
 The examples use the InferenceService `llama-chat` in `llama-demo`, placed in mode `Split` on the workload clusters `cluster-a` and `cluster-b`.
@@ -158,6 +170,7 @@ metadata:
   name: llama-chat
   namespace: llama-demo
 spec:
+  deploymentMode: OMENative
   model:
     name: llama-3-1-8b-instruct
   runtime:
