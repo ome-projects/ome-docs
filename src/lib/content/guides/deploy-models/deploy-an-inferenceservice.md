@@ -9,9 +9,9 @@ An [InferenceService](../../concepts/serving/inference-services.md) is the one r
 
 - OME, installed as in [Install OME](../../getting-started/install.md), with the [model agent](../operate-ome/model-agent.md) turned on and `modelAgent.hostPath` set to `/raid/models`, where the models in `config/models/` keep their weights.
 - Since v1.3, the Prometheus Operator's PodMonitor CRD, which engines that run as a Deployment need. See [The PodMonitor CRD](../../getting-started/install.md#the-podmonitor-crd).
-- The ClusterBaseModel `llama-3-2-1b-instruct` and the ClusterServingRuntime `vllm-llama-3-2-1b-instruct`, from `config/models/meta/Llama-3.2-1B-Instruct.yaml` and `config/runtimes/vllm/llama-3-2-1b-instruct-rt.yaml` in the OME repository. The model is gated on Hugging Face, so the model agent needs your token in the Secret `hf-token` in the `ome` namespace: see [Credentials](../../concepts/models/base-models.md#credentials). Wait until `kubectl get clusterbasemodel llama-3-2-1b-instruct` shows `Ready`; until then, no runtime matches the model and the webhook rejects the InferenceService.
-- A namespace `llama-demo`. To create it, run `kubectl create namespace llama-demo`.
-- A node with a free NVIDIA GPU that Kubernetes schedules as `nvidia.com/gpu`, and `kubectl` access to the cluster.
+- The ClusterBaseModel `deepseek-r1-distill-qwen-14b` and the ClusterServingRuntime `srt-deepseek-r1-distill-qwen-14b`, from `config/models/deepseek-ai/DeepSeek-R1-Distill-Qwen-14B.yaml` and `config/runtimes/srt/deepseek-ai/deepseek-r1-distill-qwen-14b-rt.yaml` in the OME repository. Wait until `kubectl get clusterbasemodel deepseek-r1-distill-qwen-14b` shows `Ready`; until then, no runtime matches the model and the webhook rejects the InferenceService.
+- A namespace `ome-demo`. To create it, run `kubectl create namespace ome-demo`.
+- An amd64 node with two free NVIDIA GPUs that Kubernetes schedules as `nvidia.com/gpu`, and `kubectl` access to the cluster. The engine pod also requests 20 CPUs and 60 GiB of memory.
 
 </div>
 
@@ -27,15 +27,15 @@ An InferenceService names a model, a runtime, or both. Pick the shape that fits,
     apiVersion: ome.io/v1beta1
     kind: InferenceService
     metadata:
-      name: llama-3-2-1b-instruct
-      namespace: llama-demo
+      name: deepseek-r1-distill-qwen-14b
+      namespace: ome-demo
     spec:
       model:
-        name: llama-3-2-1b-instruct
+        name: deepseek-r1-distill-qwen-14b
       engine: {}
     ```
 
-    `model.kind` defaults to `ClusterBaseModel`. To serve a BaseModel from `llama-demo` instead, add `kind: BaseModel` under `model`.
+    `model.kind` defaults to `ClusterBaseModel`. To serve a BaseModel from `ome-demo` instead, add `kind: BaseModel` under `model`.
 
 === "Model and runtime"
 
@@ -45,13 +45,13 @@ An InferenceService names a model, a runtime, or both. Pick the shape that fits,
     apiVersion: ome.io/v1beta1
     kind: InferenceService
     metadata:
-      name: llama-3-2-1b-instruct
-      namespace: llama-demo
+      name: deepseek-r1-distill-qwen-14b
+      namespace: ome-demo
     spec:
       model:
-        name: llama-3-2-1b-instruct
+        name: deepseek-r1-distill-qwen-14b
       runtime:
-        name: vllm-llama-3-2-1b-instruct
+        name: srt-deepseek-r1-distill-qwen-14b
       engine:
         minReplicas: 1
         maxReplicas: 1
@@ -61,34 +61,29 @@ An InferenceService names a model, a runtime, or both. Pick the shape that fits,
 
 === "Runtime only"
 
-    Since v1.3, you can leave out the model when the runtime loads the weights itself. OME then skips all model work: no runtime selection, no `MODEL_PATH`, no model volume, and no node selector for the model. This runtime passes `$(MODEL_PATH)` to vLLM, so the engine sets the variable to the Hugging Face repository and gives vLLM the token from a Secret `hf-token` in `llama-demo`, as [Credentials](../../concepts/models/base-models.md#credentials) creates it.
+    Since v1.3, you can leave out the model when the runtime loads the weights itself. OME then skips all model work: no runtime selection, no `MODEL_PATH`, no model volume, and no node selector for the model. This runtime passes `$(MODEL_PATH)` to SGLang, so the engine sets the variable to the Hugging Face repository, and SGLang downloads the model when it starts. The model isn't gated, so SGLang needs no token.
 
     ```yaml title="isvc.yaml"
     apiVersion: ome.io/v1beta1
     kind: InferenceService
     metadata:
-      name: llama-runtime-only
-      namespace: llama-demo
+      name: deepseek-runtime-only
+      namespace: ome-demo
     spec:
       runtime:
-        name: vllm-llama-3-2-1b-instruct
+        name: srt-deepseek-r1-distill-qwen-14b
       engine:
         runner:
           env:
             - name: MODEL_PATH
-              value: meta-llama/Llama-3.2-1B-Instruct
-            - name: HF_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: hf-token
-                  key: token
+              value: deepseek-ai/DeepSeek-R1-Distill-Qwen-14B
     ```
 
     This shape needs no BaseModel and no model agent. On v1.2.2, every InferenceService needs `spec.model`.
 
 The webhook rejects an InferenceService that names neither: `at least one of spec.model or spec.runtime must be set`.
 
-The rest of this guide uses the first shape. The commands work for the second one unchanged. For the third, use the name `llama-runtime-only` in place of `llama-3-2-1b-instruct`.
+The rest of this guide uses the first shape. The commands work for the second one unchanged. For the third, use the name `deepseek-runtime-only` in place of `deepseek-r1-distill-qwen-14b`.
 
 ## Step 2: Apply it
 
@@ -97,50 +92,50 @@ kubectl apply -f isvc.yaml
 ```
 
 ```output
-Warning: Runtime vllm-llama-3-2-1b-instruct will be auto-selected for model llama-3-2-1b-instruct
-inferenceservice.ome.io/llama-3-2-1b-instruct created
+Warning: Runtime srt-deepseek-r1-distill-qwen-14b will be auto-selected for model deepseek-r1-distill-qwen-14b
+inferenceservice.ome.io/deepseek-r1-distill-qwen-14b created
 ```
 
-The warning names the runtime OME picked. When you name a runtime that declares support for the model, there's no warning. If no runtime that allows automatic selection supports the model, the webhook rejects the InferenceService with a message that starts with `no supporting runtime found for model llama-3-2-1b-instruct`: see [Troubleshoot runtime selection](troubleshoot-runtime-selection.md).
+The warning names the runtime OME picked. When you name a runtime that declares support for the model, there's no warning. If no runtime that allows automatic selection supports the model, the webhook rejects the InferenceService with a message that starts with `no supporting runtime found for model deepseek-r1-distill-qwen-14b`: see [Troubleshoot runtime selection](troubleshoot-runtime-selection.md).
 
 ## Step 3: Wait until it's ready
 
 The first start pulls the runtime's image and loads the model, which can take several minutes:
 
 ```bash
-kubectl wait --for=condition=Ready inferenceservice/llama-3-2-1b-instruct -n llama-demo --timeout=30m
+kubectl wait --for=condition=Ready inferenceservice/deepseek-r1-distill-qwen-14b -n ome-demo --timeout=30m
 ```
 
 ```output
-inferenceservice.ome.io/llama-3-2-1b-instruct condition met
+inferenceservice.ome.io/deepseek-r1-distill-qwen-14b condition met
 ```
 
 `status.url` is where to send requests. With ingress creation off, the default, it's the address of the Service that OME puts in front of the model:
 
 ```bash
-kubectl get inferenceservice llama-3-2-1b-instruct -n llama-demo -o jsonpath='{.status.url}'
+kubectl get inferenceservice deepseek-r1-distill-qwen-14b -n ome-demo -o jsonpath='{.status.url}'
 ```
 
 ```output
-http://llama-3-2-1b-instruct.llama-demo.svc.cluster.local:8080
+http://deepseek-r1-distill-qwen-14b.ome-demo.svc.cluster.local:8080
 ```
 
 ## Step 4: See what OME created
 
 With the chart's default settings, OME creates:
 
-- A Deployment and a Service named `llama-3-2-1b-instruct-engine`. The pods run only on nodes where the model is `Ready`, as [Node labels and status](../../concepts/models/base-models.md#node-labels-and-status) describes.
+- A Deployment and a Service named `deepseek-r1-distill-qwen-14b-engine`. The pods run only on nodes where the model is `Ready`, as [Node labels and status](../../concepts/models/base-models.md#node-labels-and-status) describes.
 - A HorizontalPodAutoscaler and a PodDisruptionBudget of the same name. The autoscaler keeps CPU use at 80% with 1 to 3 replicas, and the budget lets one pod be unavailable at a time.
-- The Service `llama-3-2-1b-instruct` in front of the engine, whose address is the URL above. See [Ingress and external access](../../concepts/rollouts-and-traffic/ingress.md).
+- The Service `deepseek-r1-distill-qwen-14b` in front of the engine, whose address is the URL above. See [Ingress and external access](../../concepts/rollouts-and-traffic/ingress.md).
 
 The `RUNTIME` column of `kubectl get inferenceservice` shows `spec.runtime.name`, so it's empty when OME picks the runtime. The engine's workload always names the runtime OME used, in its `serving-runtime` label:
 
 ```bash
-kubectl get deployment llama-3-2-1b-instruct-engine -n llama-demo -o jsonpath='{.metadata.labels.serving-runtime}'
+kubectl get deployment deepseek-r1-distill-qwen-14b-engine -n ome-demo -o jsonpath='{.metadata.labels.serving-runtime}'
 ```
 
 ```output
-vllm-llama-3-2-1b-instruct
+srt-deepseek-r1-distill-qwen-14b
 ```
 
 The engine runs as a Deployment because nothing chose another [deployment mode](../../concepts/architecture/deployment-modes.md). A multi-node engine runs on [OMENative](../../concepts/omenative/overview.md) by default, and [any component can opt in](../omenative/serve-a-model-on-omenative.md).
@@ -150,7 +145,7 @@ The engine runs as a Deployment because nothing chose another [deployment mode](
 The Service is a ClusterIP Service, so forward a local port to it, and leave the command running:
 
 ```bash
-kubectl port-forward svc/llama-3-2-1b-instruct 8080:8080 -n llama-demo
+kubectl port-forward svc/deepseek-r1-distill-qwen-14b 8080:8080 -n ome-demo
 ```
 
 ```output
@@ -164,7 +159,7 @@ In a second terminal, ask the runtime which model names it serves:
 curl -s http://localhost:8080/v1/models
 ```
 
-The response lists them under `data`. Send a chat completion to `/v1/chat/completions` with one of those names as `model`, as [Step 7 of Serve your first model](../../getting-started/serve-your-first-model.md#step-7-send-a-request) does. The response is an OpenAI chat completion, with the answer in `choices[0].message.content`.
+The response lists them under `data`. Send a chat completion to `/v1/chat/completions` with one of those names as `model`, as [Step 7 of Serve your first model](../../getting-started/serve-your-first-model.md#step-7-send-a-request) does. The response is an OpenAI chat completion, with the answer in `choices[0].message.content`. This model reasons before it answers, and `enable_thinking` doesn't turn that off: the content starts with its reasoning, up to `</think>`, so leave `max_tokens` room for both.
 
 ## Troubleshooting
 
@@ -176,14 +171,14 @@ The response lists them under `data`. Send a chat completion to `/v1/chat/comple
 
 | The message includes | Fix |
 | --- | --- |
-| `referenced model "llama-3-2-1b-instruct" not found in namespace "llama-demo"` | Create the ClusterBaseModel, or add `kind: BaseModel` if the model is a BaseModel in `llama-demo`. |
+| `referenced model "deepseek-r1-distill-qwen-14b" not found in namespace "ome-demo"` | Create the ClusterBaseModel, or add `kind: BaseModel` if the model is a BaseModel in `ome-demo`. |
 | `model format name is required` | Wait for the model to become `Ready`: OME fills in its format when the model agent has read it. |
-| `no supporting runtime found for model llama-3-2-1b-instruct` | No runtime with `autoSelect: true` supports the model. See [Troubleshoot runtime selection](troubleshoot-runtime-selection.md), or name a runtime. |
+| `no supporting runtime found for model deepseek-r1-distill-qwen-14b` | No runtime with `autoSelect: true` supports the model. See [Troubleshoot runtime selection](troubleshoot-runtime-selection.md), or name a runtime. |
 | `at least one of spec.model or spec.runtime must be set` | Add a `model` or a `runtime`. |
 
 ### The engine pod stays Pending
 
-Look at the pod's events with `kubectl describe pod -n llama-demo -l ome.io/inferenceservice=llama-3-2-1b-instruct`. `Insufficient nvidia.com/gpu` means no node has a free GPU for the runtime's request. `didn't match Pod's node affinity/selector` means the model isn't `Ready` on any node with a free GPU: list the nodes that have it with `kubectl get nodes -l models.ome.io/clusterbasemodel.llama-3-2-1b-instruct=Ready`.
+Look at the pod's events with `kubectl describe pod -n ome-demo -l ome.io/inferenceservice=deepseek-r1-distill-qwen-14b`. `Insufficient nvidia.com/gpu` means no node has the two free GPUs that the runtime requests. `didn't match Pod's node affinity/selector` means the model isn't `Ready` on any node with two free GPUs: list the nodes that have it with `kubectl get nodes -l models.ome.io/clusterbasemodel.deepseek-r1-distill-qwen-14b=Ready`.
 
 ### The engine pod runs, but the InferenceService doesn't become Ready {since=v1.3}
 
@@ -194,11 +189,11 @@ Engines that run as a Deployment need the Prometheus Operator's PodMonitor CRD. 
 Delete the InferenceService. The model and the runtime stay, for other InferenceServices to use:
 
 ```bash
-kubectl delete inferenceservice llama-3-2-1b-instruct -n llama-demo
+kubectl delete inferenceservice deepseek-r1-distill-qwen-14b -n ome-demo
 ```
 
 ```output
-inferenceservice.ome.io "llama-3-2-1b-instruct" deleted from llama-demo namespace
+inferenceservice.ome.io "deepseek-r1-distill-qwen-14b" deleted from ome-demo namespace
 ```
 
 ## Next steps

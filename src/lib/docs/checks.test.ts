@@ -3,6 +3,7 @@ import {
 	checkExampleModels,
 	checkLinks,
 	checkNav,
+	checkPageLengths,
 	checkRedirects,
 	checkSearchIndex
 } from './checks';
@@ -146,5 +147,29 @@ describe('checkExampleModels', () => {
 			['guides/d.md', '````markdown\n```yaml\nname: llama\n```\n````\n']
 		]);
 		expect(checkExampleModels(sources, new Set(['guides/b.md']))).toEqual([]);
+	});
+});
+
+describe('checkPageLengths', () => {
+	const caps = new Map([['guides/long.md', 9000]]);
+
+	it('passes pages within the limit, capped pages within their cap, and generated pages', () => {
+		const pages = [
+			{ path: 'guides/a.md', words: 8000, generated: false },
+			{ path: 'guides/long.md', words: 9000, generated: false },
+			{ path: 'reference/api/ome.v1beta1.md', words: 40000, generated: true }
+		];
+		expect(checkPageLengths(pages, 8000, caps)).toEqual([]);
+	});
+
+	it('reports a page over the limit and a capped page over its cap', () => {
+		const pages = [
+			{ path: 'guides/a.md', words: 8001, generated: false },
+			{ path: 'guides/long.md', words: 9001, generated: false }
+		];
+		expect(checkPageLengths(pages, 8000, caps)).toEqual([
+			'guides/a.md: 8001 words of prose, over its limit of 8000; split the page by task, as the Writing docs page describes',
+			'guides/long.md: 9001 words of prose, over its limit of 9000; split the page by task, as the Writing docs page describes'
+		]);
 	});
 });
