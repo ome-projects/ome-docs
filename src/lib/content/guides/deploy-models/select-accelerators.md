@@ -9,10 +9,10 @@ Run an InferenceService's engine on the GPU type you want. Pin an [AcceleratorCl
 
 - OME installed, and `kubectl` access to the cluster. See [Install OME](../../getting-started/install.md).
 - Permission to create AcceleratorClasses and to change ClusterServingRuntimes. Both are cluster-scoped.
-- The ClusterBaseModel `llama-3-3-70b-instruct` in the `Ready` state. If it's missing, apply [`config/models/meta/Llama-3.3-70B-instruct.yaml`](https://github.com/ome-projects/ome/blob/main/config/models/meta/Llama-3.3-70B-instruct.yaml) from a clone of the OME repository. The model agent downloads it under `/raid/models`, which needs the chart values `modelAgent.enabled=true` and `modelAgent.hostPath=/raid/models`; see [Install OME](../../getting-started/install.md#step-3-install-ome). The model is gated, so the download needs a Hugging Face token in the Secret `hf-token` in the `ome` namespace; see [Credentials](../../concepts/models/base-models.md#credentials).
-- The [ClusterServingRuntime](../../concepts/runtimes/serving-runtimes.md) `srt-llama-3-3-70b-instruct`. If it's missing, apply [`config/runtimes/srt/meta/llama-3-3-70b-instruct-rt.yaml`](https://github.com/ome-projects/ome/blob/main/config/runtimes/srt/meta/llama-3-3-70b-instruct-rt.yaml) from the same clone.
-- The namespace `llama-demo`.
-- Nodes with NVIDIA H100 GPUs, and H200 GPUs to try `MostCapable` or the prefill-decode example. The runtime's SGLang image is built for amd64, and each engine pod requests 4 GPUs, 10 CPUs and 160 GiB of memory.
+- The ClusterBaseModel `qwen3-32b` in the `Ready` state. If it's missing, apply [`config/models/Qwen/Qwen3-32B.yaml`](https://github.com/ome-projects/ome/blob/main/config/models/Qwen/Qwen3-32B.yaml) from a clone of the OME repository. The model agent downloads it under `/raid/models`, which needs the chart values `modelAgent.enabled=true` and `modelAgent.hostPath=/raid/models`; see [Install OME](../../getting-started/install.md#step-3-install-ome).
+- The [ClusterServingRuntime](../../concepts/runtimes/serving-runtimes.md) `srt-qwen3-32b`. If it's missing, apply [`config/runtimes/srt/Qwen/Qwen3-32B-rt.yaml`](https://github.com/ome-projects/ome/blob/main/config/runtimes/srt/Qwen/Qwen3-32B-rt.yaml) from the same clone.
+- The namespace `ome-demo`.
+- Nodes with NVIDIA H100 GPUs, and H200 GPUs to try `MostCapable` or the prefill-decode example. The runtime's SGLang image is built for amd64, and each engine pod requests 4 GPUs, 20 CPUs and 120 GiB of memory.
 
 </div>
 
@@ -134,25 +134,25 @@ nvidia-h200   nvidia   hopper   141Gi    1
 Check the runtime's list of classes:
 
 ```bash
-kubectl get clusterservingruntime srt-llama-3-3-70b-instruct \
+kubectl get clusterservingruntime srt-qwen3-32b \
   -o jsonpath='{.spec.acceleratorRequirements.acceleratorClasses}'
 ```
 
 The output is empty, because the catalog runtime lists no classes. Add the two classes:
 
 ```bash
-kubectl patch clusterservingruntime srt-llama-3-3-70b-instruct --type merge \
+kubectl patch clusterservingruntime srt-qwen3-32b --type merge \
   -p '{"spec":{"acceleratorRequirements":{"acceleratorClasses":["nvidia-h100","nvidia-h200"]}}}'
 ```
 
 ```output
-clusterservingruntime.ome.io/srt-llama-3-3-70b-instruct patched
+clusterservingruntime.ome.io/srt-qwen3-32b patched
 ```
 
 Check the list again:
 
 ```bash
-kubectl get clusterservingruntime srt-llama-3-3-70b-instruct \
+kubectl get clusterservingruntime srt-qwen3-32b \
   -o jsonpath='{.spec.acceleratorRequirements.acceleratorClasses}'
 ```
 
@@ -172,13 +172,13 @@ Pin a class when the model should run on one GPU type. Set a policy when the run
     apiVersion: ome.io/v1beta1
     kind: InferenceService
     metadata:
-      name: llama-3-3-70b-instruct
-      namespace: llama-demo
+      name: qwen3-32b
+      namespace: ome-demo
     spec:
       model:
-        name: llama-3-3-70b-instruct
+        name: qwen3-32b
       runtime:
-        name: srt-llama-3-3-70b-instruct
+        name: srt-qwen3-32b
       engine:
         minReplicas: 1
         maxReplicas: 1
@@ -192,13 +192,13 @@ Pin a class when the model should run on one GPU type. Set a policy when the run
     apiVersion: ome.io/v1beta1
     kind: InferenceService
     metadata:
-      name: llama-3-3-70b-instruct
-      namespace: llama-demo
+      name: qwen3-32b
+      namespace: ome-demo
     spec:
       model:
-        name: llama-3-3-70b-instruct
+        name: qwen3-32b
       runtime:
-        name: srt-llama-3-3-70b-instruct
+        name: srt-qwen3-32b
       engine:
         minReplicas: 1
         maxReplicas: 1
@@ -208,7 +208,7 @@ Pin a class when the model should run on one GPU type. Set a policy when the run
           minMemory: 80
     ```
 
-`spec.model` refers to a ClusterBaseModel unless you add `kind: BaseModel`. The example names the runtime, because the catalog runtime turns off auto-selection for the model.
+`spec.model` refers to a ClusterBaseModel unless you add `kind: BaseModel`. The example names the runtime, so OME uses the one whose list you set in Step 2.
 
 With the classes from Step 1, the policies pick:
 
@@ -228,7 +228,7 @@ kubectl apply -f isvc.yaml
 ```
 
 ```output
-inferenceservice.ome.io/llama-3-3-70b-instruct created
+inferenceservice.ome.io/qwen3-32b created
 ```
 
 ## Step 4: Check the selected class
@@ -236,13 +236,13 @@ inferenceservice.ome.io/llama-3-3-70b-instruct created
 The engine's pods show the selected class, through its node selector. Print the node selector of an engine pod:
 
 ```bash
-kubectl get pods -n llama-demo \
-  -l ome.io/inferenceservice=llama-3-3-70b-instruct,component=engine \
+kubectl get pods -n ome-demo \
+  -l ome.io/inferenceservice=qwen3-32b,component=engine \
   -o jsonpath='{.items[0].spec.nodeSelector}'
 ```
 
 ```output
-{"models.ome.io/clusterbasemodel.llama-3-3-70b-instruct":"Ready","nvidia.com/gpu.product":"NVIDIA-H100-80GB-HBM3"}
+{"models.ome.io/clusterbasemodel.qwen3-32b":"Ready","nvidia.com/gpu.product":"NVIDIA-H100-80GB-HBM3"}
 ```
 
 The `nvidia.com/gpu.product` entry is `nvidia-h100`'s node selector from Step 1, so the engine got that class. The other entry keeps the pod on nodes where the model is ready. A `Pending` pod already has its node selector, so you can check the class before a node is free.
@@ -271,14 +271,14 @@ Constraints limit the classes that a policy picks from. Set them in `spec.accele
 
 Set `acceleratorOverride` on `spec.engine` or `spec.decoder` to give that component its own `acceleratorClass`, `policy` or `constraints`. Each field the override sets replaces the same field of `spec.acceleratorSelector`, and a field it leaves unset comes from there: an override that sets only `constraints` keeps the service's policy, which then filters with the override's block.
 
-This InferenceService serves the model in prefill-decode mode. The engine, which runs prefill, gets the class that `Cheapest` picks. The decoder is pinned to `nvidia-h200`, for its higher memory bandwidth:
+This InferenceService serves another model, `llama-3-3-70b-instruct`, in prefill-decode mode, because the catalog has a prefill-decode runtime for it. The engine, which runs prefill, gets the class that `Cheapest` picks. The decoder is pinned to `nvidia-h200`, for its higher memory bandwidth:
 
 ```yaml title="isvc-pd.yaml"
 apiVersion: ome.io/v1beta1
 kind: InferenceService
 metadata:
   name: llama-3-3-70b-instruct-pd
-  namespace: llama-demo
+  namespace: ome-demo
 spec:
   model:
     name: llama-3-3-70b-instruct
@@ -299,7 +299,7 @@ spec:
     maxReplicas: 1
 ```
 
-To try it, apply the catalog runtime [`config/runtimes/srt/meta/llama-3-3-70b-instruct-pd-rt.yaml`](https://github.com/ome-projects/ome/blob/main/config/runtimes/srt/meta/llama-3-3-70b-instruct-pd-rt.yaml), and add both classes to its list, as in [Step 2](#step-2-check-the-runtimes-candidates). Its engine and decoder pods run privileged on the host network, and ask for an RDMA profile named `oci-roce`, which your cluster's own profile table must define — with no table, the pods start without their RDMA settings; see [PD mode](../../reference/operate-ome/ome-serving-values.md#pd-mode).
+To try it, apply the ClusterBaseModel [`config/models/meta/Llama-3.3-70B-instruct.yaml`](https://github.com/ome-projects/ome/blob/main/config/models/meta/Llama-3.3-70B-instruct.yaml) and the catalog runtime [`config/runtimes/srt/meta/llama-3-3-70b-instruct-pd-rt.yaml`](https://github.com/ome-projects/ome/blob/main/config/runtimes/srt/meta/llama-3-3-70b-instruct-pd-rt.yaml), and add both classes to the runtime's list, as in [Step 2](#step-2-check-the-runtimes-candidates). The model is gated, so the download needs a Hugging Face token in the Secret `hf-token` in the `ome` namespace; see [Credentials](../../concepts/models/base-models.md#credentials). Its engine and decoder pods run privileged on the host network, and ask for an RDMA profile named `oci-roce`, which your cluster's own profile table must define — with no table, the pods start without their RDMA settings; see [PD mode](../../reference/operate-ome/ome-serving-values.md#pd-mode).
 
 A class name wins over any policy, so an override's `policy` has no effect while `spec.acceleratorSelector.acceleratorClass` is set. To give one component a policy, set the policy in `spec.acceleratorSelector`, and name classes in the other components' overrides, as this example does.
 
@@ -319,8 +319,8 @@ The patch in Step 2 fails when a listed class is missing. The message ends with 
 `kubectl apply` warns when the InferenceService names a class that's missing from the runtime's list. The reason in parentheses ends with `runtime does not support the required accelerator class`:
 
 ```output
-Warning: runtime "srt-llama-3-3-70b-instruct" does not declare support for model "llama-3-3-70b-instruct" (runtime srt-llama-3-3-70b-instruct does not support model : runtime does not support the required accelerator class); proceeding because the runtime was named explicitly
-inferenceservice.ome.io/llama-3-3-70b-instruct created
+Warning: runtime "srt-qwen3-32b" does not declare support for model "qwen3-32b" (runtime srt-qwen3-32b does not support model : runtime does not support the required accelerator class); proceeding because the runtime was named explicitly
+inferenceservice.ome.io/qwen3-32b created
 ```
 
 OME still uses the runtime, and the pods get the named class if the runtime lists at least one class. Add the class to the runtime's list, as in [Step 2](#step-2-check-the-runtimes-candidates), to stop the warning. For any other reason in the warning, see [Reference a runtime explicitly](reference-a-runtime-explicitly.md).
@@ -330,12 +330,12 @@ OME still uses the runtime, and the pods get the named class if the runtime list
 List the events:
 
 ```bash
-kubectl get events -n llama-demo --field-selector reason=AcceleratorClassError
+kubectl get events -n ome-demo --field-selector reason=AcceleratorClassError
 ```
 
 ```output
-LAST SEEN   TYPE      REASON                  OBJECT                                    MESSAGE
-12s         Warning   AcceleratorClassError   inferenceservice/llama-3-3-70b-instruct   Failed to get accelerator class for engine: accelerator class nvidia-h100 not found at cluster scope
+LAST SEEN   TYPE      REASON                  OBJECT                       MESSAGE
+12s         Warning   AcceleratorClassError   inferenceservice/qwen3-32b   Failed to get accelerator class for engine: accelerator class nvidia-h100 not found at cluster scope
 ```
 
 The class that the InferenceService names is missing from the cluster. Create the class or fix the name. Until then, OME leaves the serving workload as it is, and keeps retrying.
@@ -358,14 +358,14 @@ An engine pod needs a free node of its class where the model is ready, as its no
 Delete the InferenceService, and remove the class list from the runtime:
 
 ```bash
-kubectl delete inferenceservice llama-3-3-70b-instruct -n llama-demo
-kubectl patch clusterservingruntime srt-llama-3-3-70b-instruct --type json \
+kubectl delete inferenceservice qwen3-32b -n ome-demo
+kubectl patch clusterservingruntime srt-qwen3-32b --type json \
   -p '[{"op":"remove","path":"/spec/acceleratorRequirements"}]'
 ```
 
 ```output
-inferenceservice.ome.io "llama-3-3-70b-instruct" deleted from llama-demo namespace
-clusterservingruntime.ome.io/srt-llama-3-3-70b-instruct patched
+inferenceservice.ome.io "qwen3-32b" deleted from ome-demo namespace
+clusterservingruntime.ome.io/srt-qwen3-32b patched
 ```
 
 If you tried the prefill-decode example, delete `llama-3-3-70b-instruct-pd` as well, and remove the class list from `srt-llama-3-3-70b-instruct-pd` the same way.

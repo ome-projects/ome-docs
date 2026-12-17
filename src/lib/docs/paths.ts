@@ -38,6 +38,16 @@ export function routeHref(base: string, route: string, anchor: string | null = n
 }
 
 /**
+ * Splits a route into the params of the doc page route,
+ * `[section=section]/[...slug]`: `guides/x/y` has the section `guides` and
+ * the slug `x/y`, and a section's landing page, `guides`, an empty slug.
+ */
+export function routeParams(route: string): { section: string; slug: string } {
+	const [section, ...slug] = route.split('/');
+	return { section, slug: slug.join('/') };
+}
+
+/**
  * Reports whether a request path is the base path or inside it. SvelteKit
  * only checks that a path starts with the base, so it also serves `/docs.`
  * and `/docsy`.
