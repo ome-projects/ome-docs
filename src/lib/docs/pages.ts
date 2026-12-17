@@ -13,7 +13,7 @@ const html = import.meta.glob<string>('/src/lib/content/**/*.md', {
 	import: 'default'
 });
 
-/** Every page in src/lib/content. Metadata is bundled; HTML loads when a page is served. */
+/** Every page in src/lib/content. Metadata is bundled; HTML loads on demand. */
 export const registry = createRegistry(Object.values(metas), (path) => {
 	const load = html[`${CONTENT}${path}`];
 	if (!load) throw new Error(`no HTML module for ${path}`);

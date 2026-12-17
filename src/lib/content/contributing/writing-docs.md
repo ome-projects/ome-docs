@@ -138,6 +138,8 @@ A concept page explains how something works. Its opening paragraph says what the
 
 A reference page holds exact details. After its opening paragraph, put the facts in tables where they fit, and end with Related pages. Pages for `kubectl ome` commands follow the [command reference format](#command-reference-pages).
 
+Keep a page under 8,000 words of prose; code blocks don't count. The content checks fail on a longer page, except for the few pages that `src/lib/docs/page-budgets.ts` lists, which may grow only a little past the size they had when the limit came in. When a page outgrows its limit, split it by task, such as setting something up, managing it, operating it and troubleshooting it, and move exact details, such as every condition, reason and event, into tables on a reference page.
+
 ### Command reference pages
 
 Every page under `reference/kubectl-ome/`, except the [overview](../reference/kubectl-ome/overview.md) and [Guarded actions](../reference/kubectl-ome/guarded-actions.md), follows the format of [`kubectl ome rollout`](../reference/kubectl-ome/rollout.md):
@@ -579,7 +581,7 @@ It uses the CRDs of the commit that `../ome` has checked out. The docs repositor
 
 ```bash
 (cd ../ome && make envtest &&
-  KUBEBUILDER_ASSETS="$(bin/setup-envtest use "$(sed -n 's/^ENVTEST_K8S_VERSION = //p' Makefile)" -p path)" \
+  KUBEBUILDER_ASSETS="$(bin/setup-envtest use "$(cat .envtest-k8s-version)" -p path)" \
     go run ./hack/docs-examples -content "$OLDPWD/src/lib/content")
 ```
 
