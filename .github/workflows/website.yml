@@ -81,9 +81,9 @@ jobs:
         working-directory: ome
         run: |
           make envtest
-          version="$(sed -n 's/^ENVTEST_K8S_VERSION = //p' Makefile)"
+          version="$(tr -d '[:space:]' < .envtest-k8s-version)"
           if [ -z "$version" ]; then
-            echo "::error::Couldn't read ENVTEST_K8S_VERSION from OME's Makefile."
+            echo "::error::OME's .envtest-k8s-version names no Kubernetes version."
             exit 1
           fi
           assets="$(bin/setup-envtest use "$version" -p path)"

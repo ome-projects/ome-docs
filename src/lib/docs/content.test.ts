@@ -9,10 +9,12 @@ import {
 	checkExampleModels,
 	checkLinks,
 	checkNav,
+	checkPageLengths,
 	checkRedirects,
 	checkSearchIndex
 } from './checks';
 import { pagesWithLlamaExamples } from './example-models';
+import { PAGE_WORD_LIMIT, pageWordCaps } from './page-budgets';
 import { createRegistry } from './registry';
 import { redirects } from './redirects';
 import { buildSearchIndex, serializeSearchIndex } from './search';
@@ -74,6 +76,15 @@ describe('content', () => {
 
 	it('keeps Llama out of new YAML examples', () => {
 		expect(checkExampleModels(sources, pagesWithLlamaExamples)).toEqual([]);
+	});
+
+	it('keeps every page within its word limit', () => {
+		const lengths = [...rendered.entries()].map(([path, page]) => ({
+			path,
+			words: page.searchText.split(/\s+/).filter(Boolean).length,
+			generated: page.meta.generated
+		}));
+		expect(checkPageLengths(lengths, PAGE_WORD_LIMIT, pageWordCaps)).toEqual([]);
 	});
 
 	it('keeps redirects.json consistent', () => {

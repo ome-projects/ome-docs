@@ -3,21 +3,21 @@ title: Serve models from node-local storage
 description: "Serve model weights already on your nodes' disks with a local:// storage URI, which OME validates in place and mounts read-only."
 ---
 
-Serve a model from weights that are already on your GPU nodes' disks, with nothing to download. You point a [ClusterBaseModel](../../concepts/models/base-models.md) at their directory with a `local://` URI. OME then runs the pods of an [InferenceService](../../concepts/serving/inference-services.md) only on the nodes that hold the files, with the directory mounted read-only. The [model agent](../operate-ome/model-agent.md) checks the files on each node, and OME never deletes them. Since v1.3, a [base model is optional](../../concepts/models/base-models.md), but it's what tells OME where these weights are. The steps serve `meta-llama/Llama-3.2-1B-Instruct`.
+Serve a model from weights that are already on your GPU nodes' disks, with nothing to download. You point a [ClusterBaseModel](../../concepts/models/base-models.md) at their directory with a `local://` URI. OME then runs the pods of an [InferenceService](../../concepts/serving/inference-services.md) only on the nodes that hold the files, with the directory mounted read-only. The [model agent](../operate-ome/model-agent.md) checks the files on each node, and OME never deletes them. Since v1.3, a [base model is optional](../../concepts/models/base-models.md), but it's what tells OME where these weights are. The steps serve `Qwen/Qwen3-0.6B`.
 
 <div class="prerequisites" markdown>
 
 - OME installed in the namespace `ome` with the model agent, which needs `modelAgent.enabled: true` since v1.3, and `kubectl` access to the cluster. See [Install OME](../../getting-started/install.md#step-3-install-ome).
-- The files of `meta-llama/Llama-3.2-1B-Instruct` in a Hugging Face layout, `config.json` plus the `.safetensors` weight files, and a way to copy them onto the nodes.
+- The files of `Qwen/Qwen3-0.6B` in a Hugging Face layout, `config.json` plus the `.safetensors` weight files, and a way to copy them onto the nodes.
 - Two amd64 GPU nodes that run the model agent, `gpu-node-1` and `gpu-node-2`. The serving pod needs an NVIDIA GPU, 10 CPUs and 30 GiB of memory free on one of them, which is what the runtime requests.
-- A namespace `llama-demo` at the `privileged` Pod Security level, because the serving pods mount the weights with a hostPath volume. If the cluster's default level is stricter, label the namespace `pod-security.kubernetes.io/enforce=privileged`. Other admission policies can block hostPath volumes too.
-- The [ClusterServingRuntime](../../concepts/runtimes/serving-runtimes.md) `srt-llama-3-2-1b-instruct`. Check with `kubectl get clusterservingruntime srt-llama-3-2-1b-instruct`. If it's missing, apply [`config/runtimes/srt/meta/llama-3-2-1b-instruct-rt.yaml`](https://github.com/ome-projects/ome/blob/main/config/runtimes/srt/meta/llama-3-2-1b-instruct-rt.yaml) from a clone of the OME repository.
+- A namespace `ome-demo` at the `privileged` Pod Security level, because the serving pods mount the weights with a hostPath volume. If the cluster's default level is stricter, label the namespace `pod-security.kubernetes.io/enforce=privileged`. Other admission policies can block hostPath volumes too.
+- The [ClusterServingRuntime](../../concepts/runtimes/serving-runtimes.md) `srt-qwen3-0-6b`. Check with `kubectl get clusterservingruntime srt-qwen3-0-6b`. If it's missing, apply [`config/runtimes/srt/Qwen/qwen3-0-6b-rt.yaml`](https://github.com/ome-projects/ome/blob/main/config/runtimes/srt/Qwen/qwen3-0-6b-rt.yaml) from a clone of the OME repository.
 
 </div>
 
 ## The `local://` URI and `path`
 
-A `local://` URI is `local://` followed by the directory's absolute path, so it has three slashes: `local:///mnt/data/models/llama-3-2-1b-instruct`.
+A `local://` URI is `local://` followed by the directory's absolute path, so it has three slashes: `local:///mnt/data/models/qwen3-0-6b`.
 
 Set `storage.path` to the same directory. The agent checks the directory in `path`, and the serving pods mount it at the same path, with `MODEL_PATH` set to it.
 
@@ -26,7 +26,7 @@ Set `storage.path` to the same directory. The agent checks the directory in `pat
 
 ## Step 1: Stage the weights and label the nodes
 
-Copy the model's files into the same directory on each node that should serve the model. Use your own tools, such as your node image or a copy job. Put `config.json` and the weight files at the top of the directory, because the runtime loads them from there. By default, the agent sees only the host directory in `modelAgent.hostPath`, `/mnt/data/models`, so the steps use `/mnt/data/models/llama-3-2-1b-instruct` on `gpu-node-1` and `gpu-node-2`. For another directory, see [Use another directory](#use-another-directory).
+Copy the model's files into the same directory on each node that should serve the model. Use your own tools, such as your node image or a copy job. Put `config.json` and the weight files at the top of the directory, because the runtime loads them from there. By default, the agent sees only the host directory in `modelAgent.hostPath`, `/mnt/data/models`, so the steps use `/mnt/data/models/qwen3-0-6b` on `gpu-node-1` and `gpu-node-2`. For another directory, see [Use another directory](#use-another-directory).
 
 Check that the agent on each node sees the files:
 
@@ -34,13 +34,13 @@ Check that the agent on each node sees the files:
 for node in gpu-node-1 gpu-node-2; do
   pod=$(kubectl get pods -n ome -l app.kubernetes.io/component=ome-model-agent-daemonset \
     --field-selector spec.nodeName=$node -o name)
-  echo "$node: $(kubectl exec -n ome $pod -- ls /mnt/data/models/llama-3-2-1b-instruct/config.json)"
+  echo "$node: $(kubectl exec -n ome $pod -- ls /mnt/data/models/qwen3-0-6b/config.json)"
 done
 ```
 
 ```output
-gpu-node-1: /mnt/data/models/llama-3-2-1b-instruct/config.json
-gpu-node-2: /mnt/data/models/llama-3-2-1b-instruct/config.json
+gpu-node-1: /mnt/data/models/qwen3-0-6b/config.json
+gpu-node-2: /mnt/data/models/qwen3-0-6b/config.json
 ```
 
 If `ls` reports `No such file or directory` on a node, check the path there.
@@ -48,7 +48,7 @@ If `ls` reports `No such file or directory` on a node, check the path there.
 The model in Step 2 selects the two nodes by a label. Without a [node selector](../../concepts/models/base-models.md#choose-the-nodes), the agent on every other node marks the model `Failed` there. If the two nodes already share a label that other nodes lack, such as their node pool's label, use it in Step 2 and skip the rest of this step. Otherwise, label them:
 
 ```bash
-kubectl label node gpu-node-1 gpu-node-2 weights.example.com/llama-3-2-1b-instruct=true
+kubectl label node gpu-node-1 gpu-node-2 weights.example.com/qwen3-0-6b=true
 ```
 
 ```output
@@ -80,18 +80,18 @@ Create a ClusterBaseModel whose URI and `path` both name the directory from Step
 apiVersion: ome.io/v1beta1
 kind: ClusterBaseModel
 metadata:
-  name: llama-3-2-1b-instruct-local
+  name: qwen3-0-6b-local
 spec:
   storage:
-    storageUri: "local:///mnt/data/models/llama-3-2-1b-instruct"
-    path: /mnt/data/models/llama-3-2-1b-instruct
+    storageUri: "local:///mnt/data/models/qwen3-0-6b"
+    path: /mnt/data/models/qwen3-0-6b
     nodeSelector:
-      weights.example.com/llama-3-2-1b-instruct: "true"
+      weights.example.com/qwen3-0-6b: "true"
 ```
 
 Leave out `modelArchitecture`, `modelFormat` and the other metadata fields. OME fills in the empty ones from the model's files in Step 3, and keeps any that you set.
 
-Use only lowercase letters, digits and hyphens in the model's name. OME names the serving pods' volume after the model, and Kubernetes rejects a volume name with a dot, such as `llama-3.2-1b-instruct`.
+Use only lowercase letters, digits and hyphens in the model's name. OME names the serving pods' volume after the model, and Kubernetes rejects a volume name with a dot, such as `qwen3-0.6b`.
 
 For a namespaced model, see [Use a BaseModel](#use-a-basemodel).
 
@@ -102,7 +102,7 @@ kubectl apply -f model.yaml
 ```
 
 ```output
-clusterbasemodel.ome.io/llama-3-2-1b-instruct-local created
+clusterbasemodel.ome.io/qwen3-0-6b-local created
 ```
 
 ## Step 3: Watch the model become Ready
@@ -110,14 +110,14 @@ clusterbasemodel.ome.io/llama-3-2-1b-instruct-local created
 On each node that the model selects, the agent checks the directory and reads the model's metadata from `config.json`. Watch the model's state:
 
 ```bash
-kubectl get clusterbasemodel llama-3-2-1b-instruct-local -w \
+kubectl get clusterbasemodel qwen3-0-6b-local -w \
   -o custom-columns=NAME:.metadata.name,STATE:.status.state
 ```
 
 ```output
-NAME                          STATE
-llama-3-2-1b-instruct-local   In_Transit
-llama-3-2-1b-instruct-local   Ready
+NAME               STATE
+qwen3-0-6b-local   In_Transit
+qwen3-0-6b-local   Ready
 ```
 
 Press Ctrl+C once the state is `Ready`. The state can repeat, or show `<none>` at first. After the restart in Step 1, this can take a while: see [How downloads run](../operate-ome/model-agent.md#workers-and-queues).
@@ -125,7 +125,7 @@ Press Ctrl+C once the state is `Ready`. The state can repeat, or show `<none>` a
 The model is `Ready` as soon as one node is, so check both nodes:
 
 ```bash
-kubectl get clusterbasemodel llama-3-2-1b-instruct-local \
+kubectl get clusterbasemodel qwen3-0-6b-local \
   -o 'custom-columns=STATE:.status.state,READY:.status.nodesReady[*],FAILED:.status.nodesFailed[*]'
 ```
 
@@ -139,13 +139,13 @@ Both nodes should be in `READY`. If a node is missing there, or the model stays 
 Check what OME recorded from `config.json`:
 
 ```bash
-kubectl get clusterbasemodel llama-3-2-1b-instruct-local \
+kubectl get clusterbasemodel qwen3-0-6b-local \
   -o custom-columns=ARCHITECTURE:.spec.modelArchitecture,FORMAT:.spec.modelFormat.name,FRAMEWORK:.spec.modelFramework.name,VERSION:.spec.modelFramework.version
 ```
 
 ```output
 ARCHITECTURE       FORMAT        FRAMEWORK      VERSION
-LlamaForCausalLM   safetensors   transformers   4.45.0.dev0
+Qwen3ForCausalLM   safetensors   transformers   4.51.0
 ```
 
 `VERSION` comes from `transformers_version` in your copy's `config.json`, so yours can differ. If `FORMAT` is `<none>`, the agents failed to read `config.json`. Fix that before Step 4, as in [The webhook rejects the InferenceService](#the-webhook-rejects-the-inferenceservice).
@@ -158,13 +158,13 @@ Once the model is `Ready`, create an InferenceService that serves it:
 apiVersion: ome.io/v1beta1
 kind: InferenceService
 metadata:
-  name: llama-3-2-1b-instruct
-  namespace: llama-demo
+  name: qwen3-0-6b
+  namespace: ome-demo
 spec:
   model:
-    name: llama-3-2-1b-instruct-local
+    name: qwen3-0-6b-local
   runtime:
-    name: srt-llama-3-2-1b-instruct
+    name: srt-qwen3-0-6b
   engine:
     minReplicas: 1
     maxReplicas: 1
@@ -181,29 +181,29 @@ kubectl apply -f isvc.yaml
 ```
 
 ```output
-inferenceservice.ome.io/llama-3-2-1b-instruct created
+inferenceservice.ome.io/qwen3-0-6b created
 ```
 
 Wait for the InferenceService to be ready. The first start pulls the SGLang image, which can take several minutes:
 
 ```bash
-kubectl wait --for=condition=Ready inferenceservice/llama-3-2-1b-instruct -n llama-demo --timeout=30m
+kubectl wait --for=condition=Ready inferenceservice/qwen3-0-6b -n ome-demo --timeout=30m
 ```
 
 ```output
-inferenceservice.ome.io/llama-3-2-1b-instruct condition met
+inferenceservice.ome.io/qwen3-0-6b condition met
 ```
 
 Check the pod's node and its model volume:
 
 ```bash
-kubectl get pods -n llama-demo -l ome.io/inferenceservice=llama-3-2-1b-instruct \
-  -o 'custom-columns=NODE:.spec.nodeName,HOSTPATH:.spec.volumes[?(@.name=="llama-3-2-1b-instruct-local")].hostPath.path,MOUNTPATH:.spec.containers[*].volumeMounts[?(@.name=="llama-3-2-1b-instruct-local")].mountPath,READONLY:.spec.containers[*].volumeMounts[?(@.name=="llama-3-2-1b-instruct-local")].readOnly'
+kubectl get pods -n ome-demo -l ome.io/inferenceservice=qwen3-0-6b \
+  -o 'custom-columns=NODE:.spec.nodeName,HOSTPATH:.spec.volumes[?(@.name=="qwen3-0-6b-local")].hostPath.path,MOUNTPATH:.spec.containers[*].volumeMounts[?(@.name=="qwen3-0-6b-local")].mountPath,READONLY:.spec.containers[*].volumeMounts[?(@.name=="qwen3-0-6b-local")].readOnly'
 ```
 
 ```output
-NODE         HOSTPATH                                 MOUNTPATH                                READONLY
-gpu-node-1   /mnt/data/models/llama-3-2-1b-instruct   /mnt/data/models/llama-3-2-1b-instruct   true
+NODE         HOSTPATH                      MOUNTPATH                     READONLY
+gpu-node-1   /mnt/data/models/qwen3-0-6b   /mnt/data/models/qwen3-0-6b   true
 ```
 
 ## Step 5: Send a request
@@ -211,7 +211,7 @@ gpu-node-1   /mnt/data/models/llama-3-2-1b-instruct   /mnt/data/models/llama-3-2
 In a second terminal, forward a local port to the engine's Service:
 
 ```bash
-kubectl port-forward -n llama-demo svc/llama-3-2-1b-instruct-engine 8080:8080
+kubectl port-forward -n ome-demo svc/qwen3-0-6b-engine 8080:8080
 ```
 
 ```output
@@ -219,12 +219,12 @@ Forwarding from 127.0.0.1:8080 -> 8080
 Forwarding from [::1]:8080 -> 8080
 ```
 
-Send a chat completion request. `jq` prints the model's answer:
+Send a chat completion request. `chat_template_kwargs` turns off Qwen3's thinking mode, which can use up `max_tokens` on `<think>` reasoning before the answer. `jq` prints the model's answer:
 
 ```bash
 curl -s http://localhost:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -d '{"model": "meta-llama/Llama-3.2-1B-Instruct", "messages": [{"role": "user", "content": "In one sentence, what is a hostPath volume?"}], "max_tokens": 64}' \
+  -d '{"model": "Qwen/Qwen3-0.6B", "messages": [{"role": "user", "content": "In one sentence, what is a hostPath volume?"}], "max_tokens": 64, "chat_template_kwargs": {"enable_thinking": false}}' \
   | jq -r '.choices[0].message.content'
 ```
 
@@ -255,7 +255,7 @@ modelAgent:
 
 ## Use a BaseModel
 
-To make the model available only in `llama-demo`, create a [BaseModel](../../concepts/models/base-models.md#basemodel-and-clusterbasemodel) there instead, with the same `spec`. In the commands on the model, use `basemodel` and `-n llama-demo`. In `isvc.yaml`, add `kind: BaseModel` under `model`. The model's label on the nodes then has the key `models.ome.io/llama-demo.basemodel.llama-3-2-1b-instruct-local`.
+To make the model available only in `ome-demo`, create a [BaseModel](../../concepts/models/base-models.md#basemodel-and-clusterbasemodel) there instead, with the same `spec`. In the commands on the model, use `basemodel` and `-n ome-demo`. In `isvc.yaml`, add `kind: BaseModel` under `model`. The model's label on the nodes then has the key `models.ome.io/ome-demo.basemodel.qwen3-0-6b-local`.
 
 ## Troubleshooting
 
@@ -265,7 +265,7 @@ Check the model's label on every node:
 
 ```bash
 kubectl get nodes \
-  -o 'custom-columns=NODE:.metadata.name,STATE:.metadata.labels.models\.ome\.io/clusterbasemodel\.llama-3-2-1b-instruct-local'
+  -o 'custom-columns=NODE:.metadata.name,STATE:.metadata.labels.models\.ome\.io/clusterbasemodel\.qwen3-0-6b-local'
 ```
 
 For example, when the files are missing on `gpu-node-2`:
@@ -288,7 +288,7 @@ Read the agent's log on that node, here `gpu-node-2`:
 ```bash
 pod=$(kubectl get pods -n ome -l app.kubernetes.io/component=ome-model-agent-daemonset \
   --field-selector spec.nodeName=gpu-node-2 -o name)
-kubectl logs -n ome $pod | grep llama-3-2-1b-instruct
+kubectl logs -n ome $pod | grep qwen3-0-6b
 ```
 
 On a `Failed` node, look for one of these lines:
@@ -302,11 +302,11 @@ On a `Failed` node, look for one of these lines:
 The agent doesn't retry a failed model on its own. After you fix the files, change a [repair annotation](../../reference/api/labels-and-annotations.md#basemodel-annotations) on the model — any key that starts with `ome.io/repair` — with a new value each time, and the agents check it again. Changing an annotation outside that prefix, such as `example.com/recheck`, does nothing:
 
 ```bash
-kubectl annotate clusterbasemodel llama-3-2-1b-instruct-local ome.io/repair-request=1 --overwrite
+kubectl annotate clusterbasemodel qwen3-0-6b-local ome.io/repair-request=1 --overwrite
 ```
 
 ```output
-clusterbasemodel.ome.io/llama-3-2-1b-instruct-local annotated
+clusterbasemodel.ome.io/qwen3-0-6b-local annotated
 ```
 
 ### The webhook rejects the InferenceService
@@ -314,7 +314,7 @@ clusterbasemodel.ome.io/llama-3-2-1b-instruct-local annotated
 Since v1.3, the webhook rejects `isvc.yaml` until OME records the model's format in Step 3:
 
 ```text
-runtime srt-llama-3-2-1b-instruct does not support model llama-3-2-1b-instruct-local: invalid model specification: modelFormat.name: model format name is required
+runtime srt-qwen3-0-6b does not support model qwen3-0-6b-local: invalid model specification: modelFormat.name: model format name is required
 ```
 
 Wait until the model is `Ready`, as in [Step 3](#step-3-watch-the-model-become-ready), then apply `isvc.yaml` again.
@@ -326,7 +326,7 @@ If the model is `Ready` but `FORMAT` was `<none>` in Step 3, the agents failed t
 If the InferenceService has no pods, look for events about pods that Kubernetes refused to create:
 
 ```bash
-kubectl get events -n llama-demo --field-selector reason=FailedCreate
+kubectl get events -n ome-demo --field-selector reason=FailedCreate
 ```
 
 When Pod Security rejects the hostPath volume, the message contains `hostPath volumes` at the `baseline` level, or `restricted volume type "hostPath"` at the `restricted` level. Use a namespace at the `privileged` level, as in [Before you begin](#before-you-begin).
@@ -338,10 +338,10 @@ With no such events, read the controller's logs with `kubectl logs -n ome -l con
 
 ### The serving pods don't start
 
-Run `kubectl describe pod -n llama-demo -l ome.io/inferenceservice=llama-3-2-1b-instruct`, and read the `Events` at the end of each pod's description:
+Run `kubectl describe pod -n ome-demo -l ome.io/inferenceservice=qwen3-0-6b`, and read the `Events` at the end of each pod's description:
 
 - If a scheduling event says that no node fits, check that a node with the model's `Ready` label also has a free GPU, 10 CPUs and 30 GiB of memory.
-- If the container starts and then exits, read its logs with `kubectl logs -n llama-demo -l ome.io/inferenceservice=llama-3-2-1b-instruct`. If they show the literal text `$(MODEL_PATH)`, see [The serving pods have no model volume](#the-serving-pods-have-no-model-volume). Files in a subdirectory can pass Step 3, but the runtime loads the model from the top of the directory, so move them up.
+- If the container starts and then exits, read its logs with `kubectl logs -n ome-demo -l ome.io/inferenceservice=qwen3-0-6b`. If they show the literal text `$(MODEL_PATH)`, see [The serving pods have no model volume](#the-serving-pods-have-no-model-volume). Files in a subdirectory can pass Step 3, but the runtime loads the model from the top of the directory, so move them up.
 
 ### The serving pods have no model volume
 
@@ -350,13 +350,13 @@ When the pod check in [Step 4](#step-4-deploy-an-inferenceservice) shows `<none>
 A change to the model doesn't reach the serving pods, so delete the InferenceService and create it again:
 
 ```bash
-kubectl delete inferenceservice llama-3-2-1b-instruct -n llama-demo
+kubectl delete inferenceservice qwen3-0-6b -n ome-demo
 kubectl apply -f isvc.yaml
 ```
 
 ```output
-inferenceservice.ome.io "llama-3-2-1b-instruct" deleted from llama-demo namespace
-inferenceservice.ome.io/llama-3-2-1b-instruct created
+inferenceservice.ome.io "qwen3-0-6b" deleted from ome-demo namespace
+inferenceservice.ome.io/qwen3-0-6b created
 ```
 
 ## Clean up
@@ -364,19 +364,19 @@ inferenceservice.ome.io/llama-3-2-1b-instruct created
 Delete the InferenceService and the model:
 
 ```bash
-kubectl delete inferenceservice llama-3-2-1b-instruct -n llama-demo
-kubectl delete clusterbasemodel llama-3-2-1b-instruct-local
+kubectl delete inferenceservice qwen3-0-6b -n ome-demo
+kubectl delete clusterbasemodel qwen3-0-6b-local
 ```
 
 ```output
-inferenceservice.ome.io "llama-3-2-1b-instruct" deleted from llama-demo namespace
-clusterbasemodel.ome.io "llama-3-2-1b-instruct-local" deleted
+inferenceservice.ome.io "qwen3-0-6b" deleted from ome-demo namespace
+clusterbasemodel.ome.io "qwen3-0-6b-local" deleted
 ```
 
 If you labeled the nodes in Step 1, remove the label:
 
 ```bash
-kubectl label node gpu-node-1 gpu-node-2 weights.example.com/llama-3-2-1b-instruct-
+kubectl label node gpu-node-1 gpu-node-2 weights.example.com/qwen3-0-6b-
 ```
 
 ```output
@@ -384,7 +384,7 @@ node/gpu-node-1 unlabeled
 node/gpu-node-2 unlabeled
 ```
 
-To free the disk space, delete `/mnt/data/models/llama-3-2-1b-instruct` on each node yourself.
+To free the disk space, delete `/mnt/data/models/qwen3-0-6b` on each node yourself.
 
 ## Next steps
 
