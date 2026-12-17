@@ -581,7 +581,7 @@ It uses the CRDs of the commit that `../ome` has checked out. The docs repositor
 
 ```bash
 (cd ../ome && make envtest &&
-  KUBEBUILDER_ASSETS="$(bin/setup-envtest use "$(sed -n 's/^ENVTEST_K8S_VERSION = //p' Makefile)" -p path)" \
+  KUBEBUILDER_ASSETS="$(bin/setup-envtest use "$(cat .envtest-k8s-version)" -p path)" \
     go run ./hack/docs-examples -content "$OLDPWD/src/lib/content")
 ```
 
