@@ -149,9 +149,33 @@ The setting is cluster-wide, in the `lifecycle` entry of the `inferenceservice-c
 
 The old pods' logs go with them. When a pod failed, the Instance's [`lastFailure`](instances.md#when-an-instance-fails) keeps its container, reason, exit code and time, even after the Instance is `Ready` again.
 
-A restart has until the Instance readiness timeout to get its new pods serving: the component's `lifecycle.instanceReadyTimeout`, or `30m` with the ome-resources chart. When the time runs out, or a new pod stays stuck past the stuck-pod grace period, the Instance becomes `Failed`. OME keeps a `Failed` Instance and its pods for you to inspect until you [reset it](../../guides/omenative/reset-failed-instances.md) or a new revision reaches it.
+A restart has until the Instance readiness timeout to get its new pods serving: the component's `lifecycle.instanceReadyTimeout`, or `30m` with the ome-resources chart. When the time runs out, or a new pod stays stuck past the stuck-pod grace period, the Instance becomes `Failed`. OME keeps a `Failed` Instance and its pods for you to inspect until you [reset it](../../guides/omenative/reset-failed-instances.md) or a new revision reaches it. The hold lasts only while a pod is left to keep: an Instance that loses them all [closes its repair and rebuilds on its own](#when-a-failed-restart-loses-its-last-pod).
 
 The new pods render from the ControllerRevision that stores the Instance's revision; only the component's current revision renders without one, straight from the InferenceService and its runtime. [Revision pruning](../../reference/api/labels-and-annotations.md#omenative-operations) never deletes a revision an Instance still runs or targets, but when something else has deleted that ControllerRevision, the rebuild creates nothing: a pod rendered from the current template under the missing revision's label would be routed, counted and drained as one revision while running another. One `RepairRevisionGone` warning event per attempt names the Instance and the gone revision, and the attempt runs to the readiness timeout above. From `Failed`, the rollout replaces the pods at the component's current revision, which needs no stored ControllerRevision.
+
+### When a failed restart loses its last pod
+
+A `Failed` Instance holds its spent restart as a parked repair, and the repair is judged on the pods it keeps. When no live pod of the set is left — every pod is gone or in a terminal phase, `Succeeded` or `Failed`, because a node cleanup deleted them or the last wedged pod was evicted — there is nothing left to inspect, resume or rebuild, so the repair closes on its own. OME clears the spent operation and records one Normal `RepairClosed` event. Nothing else on the Instance moves: the phase stays `Failed`, and it keeps its incarnation and its [`lastFailure`](instances.md#when-an-instance-fails).
+
+Two states don't close. A pod that's still `Terminating` counts as live until it's gone: it holds its pod name, so the repair keeps waiting rather than rebuild under it. And a restart that failed because the API server [rejected the rebuilt pod as invalid](instances.md#rejected-pod-writes) made no pod at all, so having none isn't a loss: that repair keeps its operation and retries the create on its own schedule.
+
+The closed Instance is then a fresh start, which OME rebuilds on the next pass the way it builds a new Instance: it deletes any pod of the set left in a terminal phase and reuses the name once it's gone, sets the phase to `Creating`, and creates the pods at the component's current revision, on the incarnation the Instance already carries, with the readiness timeout starting over. It isn't another restart attempt: no `RestartTriggered` event fires, and the phase never shows `Restarting`.
+
+After a node cleanup removes the pods of an Instance whose restart had failed, list the closes:
+
+```bash
+kubectl get events -n qwen3-native --field-selector reason=RepairClosed \
+  -o custom-columns=TYPE:.type,MESSAGE:.message
+```
+
+```output
+TYPE     MESSAGE
+Normal   OMENative component=engine instance=0 repair parked after pod qwen3-0-6b-engine-0-default-0 container ome-container stuck (CrashLoopBackOff) closed: no live pod left to resume or rebuild; the Create pass rebuilds the Instance as a fresh start
+```
+
+The middle of the message is the failure that parked the repair, kept from `lastFailure` even though the pod it names is gone.
+
+A [reset](../../guides/omenative/reset-failed-instances.md) ends in the same rebuild, but it's the exit you request: OME keeps a `Failed` Instance with a live pod standing for you to inspect, and only your reset or a new revision replaces it. The close is the automatic exit for the Instance that has nothing left to keep, so it comes back without a reset.
 
 ### Changing the pod template mid-restart
 
@@ -192,6 +216,7 @@ OME records a restart's events on the InferenceService:
 | `RepairRevisionGone` | Warning | A rebuild's revision has no ControllerRevision left, so OME creates no pods while the attempt runs to its deadline. Once per attempt. |
 | `FoundOrphan` | Warning | A pod without the `ome.io/instance-incarnation` label holds up the restart until the pod is gone. |
 | `InstanceFailed` | Warning | The restart ran out of time, or a new pod stayed stuck, and the Instance is `Failed`. |
+| `RepairClosed` | Normal | A restart parked at `Failed` has no live pod left to resume or rebuild, so OME closes it and rebuilds the Instance as a fresh start: see [When a failed restart loses its last pod](#when-a-failed-restart-loses-its-last-pod). |
 
 For example, after the engine's container is killed for running out of memory, list the restarts:
 
