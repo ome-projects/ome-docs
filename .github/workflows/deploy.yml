@@ -6,6 +6,13 @@ name: Deploy
 on:
   push:
     branches: [main]
+  # The pages are prerendered with the GitHub stars and forks and the latest
+  # OME release as of the build. Rebuild every day, and when a release of
+  # ome-projects/ome sends the ome-release dispatch, so they stay current.
+  schedule:
+    - cron: '41 6 * * *' # 06:41 UTC daily
+  repository_dispatch:
+    types: [ome-release]
   workflow_dispatch:
 
 permissions:
@@ -38,14 +45,14 @@ jobs:
           cache: true
           cache_dependency_path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      # The build reads the stars, forks and latest release from the GitHub
+      # API. The job's token, which can only read, raises the rate limit that
+      # anonymous requests share.
       - run: pnpm build
-      # Only the two wrangler steps see the Cloudflare credentials; install
-      # and build run dependency code that has no business reading them.
-      - name: Apply D1 migrations
-        run: pnpm exec wrangler d1 migrations apply ome-db --remote
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+      # Only the deploy step sees the Cloudflare credentials; install and
+      # build run dependency code that has no business reading them.
       - name: Deploy
         run: pnpm exec wrangler pages deploy .svelte-kit/cloudflare --project-name ome
         env:
