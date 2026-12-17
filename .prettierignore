@@ -7,7 +7,6 @@ bun.lockb
 
 # Miscellaneous
 /static/
-/drizzle/
 
 # Prettier would rewrite the mkdocs-style blocks in the Markdown pages.
 src/lib/content/
