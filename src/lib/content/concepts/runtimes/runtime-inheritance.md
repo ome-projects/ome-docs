@@ -4,7 +4,7 @@ description: "Write one runtime per engine, and keep what differs for each model
 since: v1.3
 ---
 
-Runtime inheritance lets you write one [serving runtime](serving-runtimes.md) per engine and reuse it for many models. A child runtime names its parent in the `ome.io/inherit-from` annotation. It gets the parent's spec, and sets only what differs for a model or a GPU type, such as its flags and resources. Settings for a single [InferenceService](../serving/inference-services.md) can go in the InferenceService instead. OME applies inheritance when an InferenceService names the child runtime, not when OME chooses a runtime itself; see [When the merged spec applies](#when-the-merged-spec-applies).
+Runtime inheritance lets you write one [serving runtime](serving-runtimes.md) per engine and reuse it for many models. A child runtime names its parent in the `ome.io/inherit-from` annotation. It gets the parent's spec, and sets only what differs for a model or a GPU type, such as its flags and resources. Settings for a single [InferenceService](../serving/inference-services.md) can go in the InferenceService instead. OME applies inheritance both when an InferenceService names the child runtime and when OME chooses a runtime itself; see [When the merged spec applies](#when-the-merged-spec-applies).
 
 ## Define a profile and inherit from it
 
@@ -128,7 +128,7 @@ spec:
 - `disabled: false` overrides the profile's `disabled: true`, which the child would otherwise inherit.
 - Every runner needs a `name`, so the runtime repeats `ome-container`.
 - A child's `command` or `args` replaces the parent's whole list. So the profile holds the shared flags in `command`, and the child adds its own in `args`. An InferenceService's `args` replaces the child's in turn; see [The engine, decoder and router](serving-runtimes.md#the-engine-decoder-and-router).
-- `autoSelect: false`, the same as leaving it out, keeps OME from choosing the runtime on its own; see [When the merged spec applies](#when-the-merged-spec-applies).
+- `autoSelect: false`, the same as leaving it out, keeps OME from choosing the runtime on its own, so only an InferenceService that names it uses it. `autoSelect: true` works on a child too; see [When the merged spec applies](#when-the-merged-spec-applies).
 
 Apply the file:
 
@@ -213,7 +213,9 @@ A child inherits only the spec, so the parent's `ome.io/runtime-profile` annotat
 
 ## When the merged spec applies
 
-When an InferenceService names a runtime, OME uses the merged spec to render the pods, and to check that the runtime is enabled and [declares support for the model](serving-runtimes.md#when-you-name-a-runtime). When OME chooses a runtime itself, it matches and renders each runtime's own spec, without inheritance. So name a child runtime instead of setting `autoSelect: true` on it.
+OME always works with the merged spec. When an InferenceService names a runtime, OME uses the merged spec to render the pods, and to check that the runtime is enabled and [declares support for the model](serving-runtimes.md#when-you-name-a-runtime). When OME [chooses a runtime itself](serving-runtimes.md#how-ome-selects-a-runtime), it resolves each candidate's chain before it checks and scores the candidate, so a child runtime is matched, scored and rendered with everything it inherits, and `autoSelect: true` works on a child. OME looks up a candidate's parents as the [Chain limits](#chain-limits) table shows.
+
+A candidate whose chain doesn't resolve — a missing parent, a cycle, or a chain over the [limit](#chain-limits) — is excluded from the choice, and the chain's error is the runtime's reason in the `no runtime found` message; see [Troubleshoot runtime selection](../../guides/deploy-models/troubleshoot-runtime-selection.md#step-3-read-the-exclusion-reasons). An InferenceService that names such a runtime is rejected instead; see [When a chain breaks](#chain-health-in-status).
 
 `kubectl ome runtime effective llama-3-2-3b-instruct -n llama-demo` shows the runtime that an InferenceService uses, and whether the InferenceService is pinned to a snapshot or has drifted from it. With `-o json` or `-o yaml`, it also lists the chain, root first.
 
@@ -273,5 +275,5 @@ While the chain of an InferenceService's runtime is broken, OME leaves the servi
 
 - [Serving runtimes](serving-runtimes.md): the fields of a runtime, and how OME selects one.
 - [Runtime revisions and pinning](runtime-revisions.md): pin an InferenceService to an immutable snapshot of its merged runtime.
-- [Reference a runtime explicitly](../../guides/deploy-models/reference-a-runtime-explicitly.md): name a runtime in the InferenceService, so that OME uses what it inherits.
+- [Reference a runtime explicitly](../../guides/deploy-models/reference-a-runtime-explicitly.md): name a runtime in the InferenceService, and check which one OME used.
 - [kubectl ome runtime](../../reference/kubectl-ome/runtime.md): see a runtime's inheritance tree, and the runtime behind an InferenceService.

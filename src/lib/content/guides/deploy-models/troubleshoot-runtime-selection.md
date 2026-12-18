@@ -73,6 +73,8 @@ no runtime found to support model <format> with format <format> in namespace <na
 
 The message names the model by its format, such as `safetensors`. It counts every runtime that OME checked, then lists each one it excluded, with the first check that the runtime failed. A runtime that's counted but not listed passed every check, yet OME skipped it. In the example, that's `srt-qwen2-5-7b`: see [Step 3](#step-3-check-autoselect). When there are no runtimes at all, the message ends after the namespace: install a runtime for the model.
 
+Before any check, OME resolves each runtime's [`ome.io/inherit-from` chain](../../concepts/runtimes/runtime-inheritance.md) and checks the merged spec. A runtime whose chain doesn't resolve is excluded with the chain's error as its reason: `inherit-from parent "<parent>" not found (chain so far: [<chain>])`, `inheritance cycle detected: [<chain>]`, or one that begins `inheritance chain exceeds max depth`. Fix the chain; the runtime's `InheritanceReady` condition reports the same problem, as [When a chain breaks](../../concepts/runtimes/runtime-inheritance.md#chain-health-in-status) describes.
+
 OME runs these checks in order:
 
 | Reason | Fix |
@@ -189,8 +191,8 @@ kubectl patch clusterservingruntime srt-qwen2-5-7b --type json \
 clusterservingruntime.ome.io/srt-qwen2-5-7b patched
 ```
 
-!!! warning "Runtimes that inherit"
-    Since v1.3, name a runtime that inherits from another instead of setting `autoSelect: true` on it. An auto-selected runtime runs without anything it inherits. See [How OME selects a runtime](../../concepts/runtimes/serving-runtimes.md#how-ome-selects-a-runtime).
+!!! note "Runtimes that inherit"
+    `autoSelect: true` also works on a runtime that inherits from another: OME matches and renders an auto-selected runtime with everything it inherits, and excludes one whose `ome.io/inherit-from` chain doesn't resolve. See [How OME selects a runtime](../../concepts/runtimes/serving-runtimes.md#how-ome-selects-a-runtime).
 
 Because it's a ClusterServingRuntime, OME can now pick it for matching InferenceServices in every namespace. If you apply the runtime from a manifest, such as the catalog file, set `autoSelect: true` there too, or the next apply sets it back to `false`.
 
