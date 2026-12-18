@@ -30,7 +30,7 @@ Both sides use the `ome.io/deploymentMode` annotation, and an InferenceService c
 | Runtime: `engineConfig.annotations` | Yes, for the engine |
 | Runtime: `decoderConfig.annotations` | Yes, for the decoder |
 | Runtime: `encoderConfig.annotations` | Yes, for the encoder |
-| Runtime: an annotation inherited from a [parent runtime](../../concepts/runtimes/runtime-inheritance.md#when-the-merged-spec-applies) | Only when the InferenceService names the runtime |
+| Runtime: an annotation inherited from a [parent runtime](../../concepts/runtimes/runtime-inheritance.md#when-the-merged-spec-applies) | Yes, the same as the runtime's own, for auto-selection and a named runtime alike |
 | Runtime: `metadata.annotations`, `routerConfig.annotations`, or a `leader` and `worker` alone | No |
 | InferenceService: `spec.engine.annotations`, `spec.decoder.annotations` or `spec.encoder.annotations` | Yes, ahead of `spec.deploymentMode` |
 | InferenceService: `spec.deploymentMode` (since v1.3) | Yes, for each component whose annotation sets no mode. It takes only `OMENative` or `RawDeployment`, so `MultiNode` needs the annotation. |
