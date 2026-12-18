@@ -102,7 +102,8 @@ export const nav: NavSection[] = [
 					'multi-cluster/routing-health-probes.md',
 					'multi-cluster/drain-a-workload-cluster.md',
 					'multi-cluster/weight-traffic-for-heterogeneous-clusters.md',
-					'multi-cluster/tune-routing-capacity-polling.md'
+					'multi-cluster/tune-routing-capacity-polling.md',
+					'multi-cluster/tune-placement-and-cluster-connections.md'
 				]
 			},
 			{
