@@ -175,7 +175,7 @@ worker-a chat.prod.worker-a.example.com
 
 When the control-plane Gateway can't resolve the workload hostnames, turn on `endpointSlices`. The publisher then copies the IP addresses from the `status.addresses` of each workload cluster's serving Gateway into an EndpointSlice for the backend Service. The Services stay `ExternalName`, so this helps only an implementation that accepts them and reads their EndpointSlices. It needs:
 
-- IP addresses in those `status.addresses`. Hostname addresses don't count.
+- IP addresses in those `status.addresses`. Hostname addresses don't count, and neither does an address with a zone, such as `fe80::1%eth0`: the zone ties it to one network interface on the workload cluster, so the control-plane Gateway can't reach it.
 - Permission for each WorkloadCluster's credentials to `get` `gateways` and `httproutes` in `gateway.networking.k8s.io`. On a workload cluster, the `ome-resources` value `ome.multiclusterAccess.enabled: true` grants it through the ClusterRole `ome-multicluster-access` to the identities in `ome.multiclusterAccess.subjects`.
 
 ```yaml
@@ -309,6 +309,7 @@ Writing or deleting one of the publisher's objects failed, and the log has the A
 | `workload cluster is not connected` | The control plane has no working connection to that WorkloadCluster. | Check its `Ready` condition. |
 | `read serving HTTPRoute` or `read serving Gateway` | The route or its Gateway isn't on the workload cluster yet, or the WorkloadCluster's credentials lack `get` permission for it. | Wait for the route, or grant `ome-multicluster-access`. |
 | `has no IP status addresses` | The Gateway reports no IP address. | Wait for one, or turn the fallback off. |
+| `has no usable IP address` | Every IP address the Gateway reports has a zone, such as `fe80::1%eth0`, which ties it to one network interface. The message quotes one of them. | Configure the Gateway to advertise an address the control-plane Gateway can reach, or turn the fallback off. |
 
 ### Published is False with reason LegacyLifecycleActive
 
