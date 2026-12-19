@@ -36,7 +36,7 @@ A budget in `spec.budgets` counts one resource on one Kueue ResourceFlavor, such
 
 A team's `priorityTier` has no effect in this release. A team can also set [`spec.preemption`](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-AcceleratorQuotaPreemption), which lets its pending workloads evict borrowers and take back its share: see [Reclaim borrowed GPUs](#reclaim-borrowed-gpus).
 
-The quota manager writes a Cohort node to Kueue as a Cohort, and a team as a ClusterQueue with a LocalQueue in each enrolled namespace. Every team's ClusterQueue selects exactly the enrolled namespaces, so the enrollment is a boundary that Kueue enforces: a workload anywhere else is never admitted, whatever queue name it carries. These objects take their node's name and carry the label `ome.io/quota-managed-by: ome-quota-manager`.
+The quota manager writes a Cohort node to Kueue as a Cohort, and a team as a ClusterQueue with a LocalQueue in each enrolled namespace. Every team's ClusterQueue selects exactly the enrolled namespaces, so the enrollment is a boundary that Kueue enforces: a workload anywhere else is never admitted, whatever queue name it carries. These objects take their node's name and carry the label `ome.io/quota-managed-by: ome-quota-manager`. The install's values can also gate every team's queue on a [Kueue AdmissionCheck](#gate-every-queue-on-an-admissioncheck).
 
 The webhook denies a change that breaks a rule the tree doesn't already break. It judges a write by what it adds, not by the state it inherits, so the repair of a broken tree passes — and concurrent writes can jointly break a rule with no denial anywhere: [Change the tree](#change-the-tree) draws the boundary. A node can also break a rule later, when a budget is more than the peak capacity that the quota manager measures. Whatever the break, the quota manager freezes the node and its descendants: their Kueue objects stay as they were, so admitted workloads keep running. Each budget is checked against capacity on its own, so to cap the total, give `root` a budget.
 
@@ -423,7 +423,7 @@ acceleratorquota.ome.io/team-alpha configured
 acceleratorquota.ome.io/team-beta unchanged
 ```
 
-The quota manager writes the fields you set into the team's ClusterQueue, and only those — Kueue's defaults stand for the rest there too:
+The quota manager writes the fields you set into the team's ClusterQueue, and only those — apart from the install-wide [admission checks](#gate-every-queue-on-an-admissioncheck), Kueue's defaults stand for the rest there too:
 
 ```bash
 kubectl get clusterqueues.kueue.x-k8s.io team-alpha -o jsonpath='{.spec.preemption.reclaimWithinCohort}{"\n"}'
@@ -563,6 +563,61 @@ The quota manager doesn't recreate them, and the Workload of a labeled pod in `m
 
 !!! warning "Emptying the list doesn't stop admission"
     Removing the last namespace doesn't close the boundary — it turns materialization off, as in [Step 1](#step-1-install-the-quota-manager). The chart drops the quota manager's materialization flags and its Kueue write RBAC, and the quota manager stops writing, sweeping and reading Kueue objects: every queue stays exactly as it was, selectors included, so Kueue keeps admitting workloads from the namespaces the queues last selected, while `status.budgets` and the `Materialized` conditions stand still. Deleting a node doesn't reap its Kueue objects then, either: the sweep is off with the rest. To stop admitting everywhere, delete the teams while their namespaces are still enrolled, as in [Clean up](#clean-up).
+
+## Gate every queue on an AdmissionCheck
+
+On a queue that lists [Kueue AdmissionChecks](https://kueue.sigs.k8s.io/docs/concepts/admission_check/), Kueue admits a workload only once each check that applies to it answers Ready. The teams' ClusterQueues belong to the quota manager, so checks go into the install's values: every rendered ClusterQueue lists each entry of `quotaManager.materialize.admissionChecks`, in order, in its `spec.admissionChecksStrategy`.
+
+Each entry has two fields:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The AdmissionCheck to list. Required: a nameless entry fails the render with `quotaManager.materialize.admissionChecks[].name is required`. |
+| `onFlavors` | The ResourceFlavors the check is scoped to: Kueue runs it only for workloads assigned one of them. Unset runs it for every workload on the queue. |
+
+Say the teams also run TPU workloads, on nodes a ResourceFlavor `tpu-v6e` claims, and your provider's slice check — the AdmissionCheck `tpu-slices` — must clear each one. Add it, keeping the other values in the file:
+
+```yaml title="quota-values.yaml"
+global:
+  hub: registry.example.com/ome
+quotaManager:
+  mode: workload
+  image:
+    tag: dev
+  materialize:
+    enrolledNamespaces:
+      - ml-serving
+    admissionChecks:
+      - name: tpu-slices
+        onFlavors:
+          - tpu-v6e
+```
+
+```bash
+helm upgrade ome-quota-manager ./charts/ome-quota-manager \
+  --namespace ome -f quota-values.yaml
+```
+
+Helm reports the upgrade, and the quota manager's pods restart with the new list: the chart passes each entry as one `--cluster-queue-admission-check` flag, `tpu-slices=tpu-v6e` here. The flags ride on materialization: while `enrolledNamespaces` is empty, there are no checks and no queues to gate.
+
+On its first pass, the quota manager rewrites every team's ClusterQueue, so the check reaches the running queues without an edit to the tree:
+
+```bash
+kubectl get clusterqueues.kueue.x-k8s.io -l ome.io/quota-managed-by=ome-quota-manager \
+  -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.admissionChecksStrategy}{"\n"}{end}'
+```
+
+```output
+team-alpha {"admissionChecks":[{"name":"tpu-slices","onFlavors":["tpu-v6e"]}]}
+team-beta {"admissionChecks":[{"name":"tpu-slices","onFlavors":["tpu-v6e"]}]}
+```
+
+From then on, Kueue admits a workload assigned `tpu-v6e` only once `tpu-slices` answers Ready; the A100 workloads admit as before. To take a check off, remove its entry and upgrade: with the last entry gone, the next pass drops the strategy from every queue.
+
+The list is install-wide: every queue lists the same checks, and `onFlavors` is the only scoping. At most 8 entries fit, since a Kueue Workload holds at most 8 check states; names and flavors must be valid object names, a name can't repeat in the list, and a flavor can't repeat on one entry. The quota manager checks the list when it starts, so a bad list is a failed launch: every new pod logs `invalid materialization configuration` and exits, and the old pods keep writing the queues without the change.
+
+!!! warning "A check nothing answers holds every queue"
+    Kueue waits for the verdict, so a check whose controller is not running holds every workload on every queue — `onFlavors` scopes who a check runs for, not who waits. Nothing checks the list against the cluster: a misspelled name holds them the same way. Create the AdmissionCheck and run its controller before you list it.
 
 ## Lower the high-water mark
 
@@ -996,6 +1051,7 @@ acceleratorquota.ome.io/team-beta unchanged (server dry run)
 - Part of a multi-node Instance was admitted, and the rest stays gated. Per-pod admission, the default, can admit a gang piecewise on a nearly full budget. Turn on [`lifecycle.kueuePodGroups`](#admit-multi-pod-instances-whole): from the next rollout, Kueue admits each Instance whole or not at all.
 - The Workload reports `LocalQueue team-beta doesn't exist`. Add the namespace to `enrolledNamespaces`.
 - The namespace has been [removed from `enrolledNamespaces`](#remove-a-namespace-from-enrollment). A left-behind LocalQueue still resolves, so the Workload finds its queue, but no ClusterQueue selects the namespace any more, and nothing admits the pod. Enroll the namespace again, or stop labeling workloads there.
+- Every team's pods are gated at once. A listed [admission check](#gate-every-queue-on-an-admissioncheck) that nothing answers holds every queue: fix its controller, or remove the entry and upgrade the release.
 - The pod requests a resource missing from its ClusterQueue, such as an RDMA device.
 
 A ClusterQueue lists its team's accelerators, plus CPU, memory and ephemeral storage with ceilings too high to limit anyone. To admit another resource, give it a ceiling in `coverResources`, and upgrade the release as in [Budget other accelerators](#budget-other-accelerators). Helm merges the map, so the defaults stay:
