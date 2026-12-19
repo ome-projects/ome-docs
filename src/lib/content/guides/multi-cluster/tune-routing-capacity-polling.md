@@ -365,7 +365,7 @@ Fix the value in your values file, and run `helm upgrade` again.
 
 ### The TrafficMap doesn't pick up the poll
 
-`kubectl apply` accepts some mistakes in `spec.routing.capacity` that OME refuses later. Until you fix them, OME stops polling and probing the service's homes, and [its TrafficMap stops updating](../../concepts/rollouts-and-traffic/traffic-map.md#where-it-comes-from): it keeps its last weights, and `Published` turns `False` with the reason `InvalidOwner`. A new InferenceService gets no TrafficMap. A [probe](routing-health-probes.md) error has the same effect. Find the error in the controller's log:
+`kubectl apply` accepts some mistakes in `spec.routing.capacity` that OME refuses later. Until you fix them, OME stops polling and probing the service's homes, and [its TrafficMap stops updating](../../concepts/rollouts-and-traffic/traffic-map.md#where-it-comes-from): it keeps its last weights and conditions — a published map keeps `Published` `True` — and its `spec.observedISVCGeneration` stays behind the InferenceService's `metadata.generation`, which is what shows the stop. A new InferenceService gets no TrafficMap. A [probe](routing-health-probes.md) error has the same effect. Find the error in the controller's log:
 
 ```bash
 kubectl logs -n ome -l control-plane=ome-controller-manager --tail=-1 | grep -E 'validate routing policy|resolve (capacity|probe) policy'
