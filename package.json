@@ -24,8 +24,8 @@
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
-		"@sveltejs/adapter-cloudflare": "^7.2.10",
-		"@sveltejs/kit": "^2.57.0",
+		"@sveltejs/adapter-cloudflare": "^10.0.1",
+		"@sveltejs/kit": "^3.5.3",
 		"@sveltejs/vite-plugin-svelte": "^7.0.0",
 		"@types/node": "^22.20.5",
 		"eslint": "^10.14.0",
