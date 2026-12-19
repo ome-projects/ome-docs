@@ -8,7 +8,6 @@ When an [InferenceService](../../concepts/serving/inference-services.md) names a
 - OME wouldn't choose it on its own, for example because it sets `autoSelect: false`.
 - Several runtimes match the model, and you want a particular one.
 - You want the choice to stay fixed, because a new or changed runtime can replace one that OME chose.
-- Since v1.3, the runtime [inherits](../../concepts/runtimes/runtime-inheritance.md) from a parent runtime. OME uses the inherited settings only for InferenceServices that name the runtime.
 - Since v1.3, the runtime loads the weights itself, so the InferenceService needs no model. See [Step 2](#step-2-name-the-runtime-in-the-inferenceservice).
 
 OME uses the runtime you name even when the runtime doesn't declare support for the model, and [warns you](#what-ome-checks-when-you-apply).

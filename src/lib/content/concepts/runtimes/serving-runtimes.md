@@ -220,7 +220,7 @@ When an InferenceService names a base model but no runtime, OME chooses one from
 
 OME takes a ServingRuntime over a ClusterServingRuntime, and then the highest score: the runtime's best entry's format and framework `weight`s added together, times its `priority`. Ties go to the size range closest to the model's size, where no range counts as closest, and then to the first name alphabetically. [Runtime selection scoring](../../reference/matching/runtime-selection-scoring.md) has the full rules.
 
-OME renders a runtime that it chose from that runtime's own spec, without what it [inherits](runtime-inheritance.md), so name an inheriting runtime instead of setting `autoSelect: true` on it.
+OME checks, scores and renders each candidate with everything it [inherits](runtime-inheritance.md): it resolves the candidate's `ome.io/inherit-from` chain before the checks above, so an auto-selected child runtime runs with its parent's settings, and a child with no `supportedModelFormats` of its own is matched on the entries it inherits. A candidate whose chain doesn't resolve is excluded, with the chain's error as its reason; see [When the merged spec applies](runtime-inheritance.md#when-the-merged-spec-applies).
 
 !!! tip "Keep the choice fixed"
     Name the runtime in `spec.runtime.name` when the choice matters. Otherwise a new or changed runtime can later replace the one OME chose, for example when the InferenceService or its Deployment changes.

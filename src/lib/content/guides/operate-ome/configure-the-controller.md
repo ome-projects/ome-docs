@@ -51,12 +51,11 @@ deployment "ome-controller-manager" successfully rolled out
 
 ### Without a Helm value {#flags-without-a-helm-value}
 
-To set a flag that has no Helm value, patch the Deployment. This patch appends two flags to the arguments of the `manager` container, the pod's first container:
+To set a flag that has no Helm value, patch the Deployment. This patch appends a flag to the arguments of the `manager` container, the pod's first container:
 
 ```bash
 kubectl patch deployment ome-controller-manager -n ome --type=json -p='[
-  {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--runtime-revision-retention=5"},
-  {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--runtime-revision-grace-period=72h"}
+  {"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--zap-log-level=debug"}
 ]'
 ```
 
@@ -88,6 +87,9 @@ With the Helm value from Step 1, and the chart's other values at their defaults,
 --inferenceservice-max-concurrent-reconciles=8
 --inferencereplica-max-concurrent-reconciles=4
 --config-cache-ttl=30s
+--runtime-revision-retention=10
+--runtime-revision-grace-period=24h
+--runtime-revision-resync=5m
 --accelerator-resources=nvidia.com/gpu,google.com/tpu
 --kube-api-qps=100
 --kube-api-burst=200
@@ -755,9 +757,29 @@ The chart's two variables come first, and your `extraEnv` entries follow them. T
 
 ## Tune runtime-revision garbage collection
 
-OME keeps the versions of a runtime's spec as ControllerRevisions in the manager's namespace, so that InferenceServices can pin a version. For each runtime name, across namespaces, it keeps the 10 newest revisions and the revisions that InferenceServices use. It marks the others with the annotation `ome.io/gc-eligible-since`, and deletes them 24 hours later. See [Garbage collection](../../concepts/runtimes/runtime-revisions.md#garbage-collection).
+OME keeps the versions of a runtime's spec as ControllerRevisions in the manager's namespace, so that InferenceServices can pin a version. The chart turns on garbage collection for them with three values under `ome.controller.runtimeRevision`:
 
-`--runtime-revision-retention` and `--runtime-revision-grace-period` change the 10 and the 24 hours. Set them with a patch, as the example in [Without a Helm value](#flags-without-a-helm-value) does. Write days in hours: `72h` for three days. List the revisions, their runtimes and when they were marked:
+| Value | Chart default | Flag it sets | What it does |
+| --- | --- | --- | --- |
+| `retention` | `10` | `--runtime-revision-retention` | How many revisions of each runtime name the manager keeps, newest first, besides the revisions that InferenceServices use. |
+| `gracePeriod` | `"24h"` | `--runtime-revision-grace-period` | How long a marked revision waits before the manager deletes it. Write days in hours: `72h` for three days. |
+| `resync` | `"5m"` | `--runtime-revision-resync` | The longest gap between two passes. A pass runs when a revision or an InferenceService changes; this interval schedules one when nothing does. |
+
+With the chart's defaults, the manager keeps, for each runtime name across namespaces, the 10 newest revisions and the revisions that InferenceServices use. It marks the others with the annotation `ome.io/gc-eligible-since`, and deletes them on the first pass that finds the mark 24 hours old. See [Garbage collection](../../concepts/runtimes/runtime-revisions.md#garbage-collection).
+
+The limits live in the chart, not the manager: the manager collects only when `--runtime-revision-retention` and `--runtime-revision-grace-period` are both positive. To keep every revision, set `ome.controller.runtimeRevision` to `null`, and the chart passes none of the three flags; the manager's startup log then says `Runtime-revision GC does not run and every ControllerRevision is kept`, naming the missing flags. A zero or empty `retention` or `gracePeriod` turns collection off the same way. With the two limits set and `resync` empty, collection still runs, but only revision and InferenceService events start a pass — the startup log says `Runtime-revision GC runs on ControllerRevision and InferenceService events only: --runtime-revision-resync is not set` — so a grace period that ends while nothing changes waits for the next event. The resync pass bounds that wait.
+
+This example keeps the 5 newest revisions of each runtime and waits three days before a delete:
+
+```yaml title="values.yaml"
+ome:
+  controller:
+    runtimeRevision:
+      retention: 5
+      gracePeriod: "72h"
+```
+
+The `runtimeRevision` values that you don't set keep the chart's defaults, so `resync` stays at 5 minutes. Upgrade with your values file, as in [Step 1](#with-a-helm-value). Then list the revisions, their runtimes and when they were marked:
 
 ```bash
 kubectl get controllerrevisions -n ome -l ome.io/runtime-of \
