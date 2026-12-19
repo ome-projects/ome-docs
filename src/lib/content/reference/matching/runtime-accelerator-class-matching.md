@@ -22,7 +22,7 @@ A runtime stays a candidate when its `spec.acceleratorRequirements.acceleratorCl
 - Most runtimes in the [OME catalog](../../concepts/runtimes/serving-runtimes.md#the-runtime-catalog) list no classes, so an InferenceService that names a class rules them out until you add the class to their list. [Runtime deployment-mode matching](runtime-deployment-mode-matching.md) works the other way: a runtime that declares no mode stays a candidate.
 - Names match exactly, including case.
 - Only `acceleratorClasses` counts. OME ignores the other `acceleratorRequirements` fields, such as `minMemory` and `requiredFeatures`.
-- Auto-selection reads a runtime's own `acceleratorClasses`, not the ones it [inherits](../../concepts/runtimes/runtime-inheritance.md) through `ome.io/inherit-from` (since v1.3). A runtime that you name is checked with what it inherits.
+- The check reads the merged spec of a runtime that [inherits](../../concepts/runtimes/runtime-inheritance.md) through `ome.io/inherit-from`, so a runtime that lists no classes of its own is checked with the ones it inherits. That holds both when OME auto-selects and when you name the runtime; auto-selection excludes a candidate whose chain doesn't resolve.
 - Since v1.3, an InferenceService without `spec.model` skips this check.
 
 ## Where an InferenceService names a class

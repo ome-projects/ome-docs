@@ -29,7 +29,7 @@ So a component can take `minReplicas` from the InferenceService and `maxReplicas
 
 `minReplicas: 0` counts as set, while `maxReplicas: 0` counts as unset and takes the default. [Scale to zero with KEDA](../scale-and-migrate/scale-to-zero-with-keda.md) shows when a component can use `minReplicas: 0`.
 
-A manifest install, with `make install` or `kubectl apply -k config/default`, [sets no defaults](#set-the-defaults-without-helm), so a component with no bounds anywhere runs one replica.
+A manifest install, with `make install` or `kubectl apply -k config/default`, ships the same defaults, in the `deploy` entry of the `inferenceservice-config` ConfigMap, so a component with no bounds anywhere gets the same range on either install. To change them without Helm, [edit that entry](#set-the-defaults-without-helm).
 
 !!! note "Canary steps count the defaults"
     A step in a [canary group](../../concepts/rollouts-and-traffic/rollout-groups.md) sizes against the Instance count the component is scaled to, which OME fills from the component's resolved `minReplicas` — these defaults included — and which an autoscaler can move. [New-revision capacity](../../reference/rollouts/canary-progression.md#new-revision-capacity) has the details.
@@ -127,19 +127,22 @@ OME doesn't write the defaults into the InferenceService. So `kubectl get infere
 
 ## Set the defaults without Helm
 
-To add defaults to a manifest install, [move to the Helm charts](move-to-the-helm-charts.md). Or add a `replicas` object with the keys from Step 1 to the `deploy` entry of the `inferenceservice-config` ConfigMap, in the manager's namespace, so that the entry reads:
+A manifest install ships the defaults in the `deploy` entry of the `inferenceservice-config` ConfigMap, in the manager's namespace. The entry's `replicas` object holds the keys from Step 1, plus `defaultWorkerSize`, which fills `worker.size` of a [multi-node](../../concepts/serving/inference-services.md#multi-node-serving) engine or decoder when the InferenceService and the runtime leave it unset:
 
 ```json
 {
-  "defaultDeploymentMode": "RawDeployment",
-  "replicas": {
-    "defaultMinReplicas": 1,
-    "defaultMaxReplicas": {"engine": 3, "decoder": 3, "encoder": 3, "router": 2}
-  }
+  "defaultMinReplicas": 1,
+  "defaultMaxReplicas": {
+    "engine": 3,
+    "decoder": 3,
+    "encoder": 3,
+    "router": 2
+  },
+  "defaultWorkerSize": 1
 }
 ```
 
-Then restart the manager, as [Change ConfigMap settings](configure-the-controller.md#tune-the-config-cache) shows. On a Helm install, use Step 1 instead: the next `helm upgrade` can undo a `kubectl` edit.
+To change the defaults, edit the keys in the entry's `replicas` object, and leave the entry's other keys in place. Then restart the manager, as [Change ConfigMap settings](configure-the-controller.md#tune-the-config-cache) shows. To set the defaults in a values file instead, [move to the Helm charts](move-to-the-helm-charts.md). On a Helm install, use Step 1: the next `helm upgrade` can undo a `kubectl` edit.
 
 ## Troubleshooting
 
