@@ -39,7 +39,7 @@ The agent never talks to the Kubernetes API and doesn't mount PVCs itself: a `pv
 
 ## Step 1: Write the replication config
 
-A ConfigMap holds the agent's config file. Each side sets its `storage_uri`, and a side whose URI is `oci://` also enables its Object Storage client under `oci`:
+A ConfigMap holds the agent's config file. Each side sets its `storage_uri`, a side whose URI is `oci://` also enables its Object Storage client under `oci`, and every run sets the four transfer settings under `replica` — plus, for an `hf://` source, the hub keys `endpoint` and `max_concurrent_downloads`:
 
 ```yaml title="replica-config.yaml"
 apiVersion: v1
@@ -50,6 +50,15 @@ metadata:
 data:
   ome-agent.yaml: |
     local_path: /workspace
+
+    replica:
+      upload_chunk_size_mb: 50
+      upload_threads: 10
+      download_chunk_size_mb: 20
+      download_threads: 20
+
+    endpoint: "https://huggingface.co"
+    max_concurrent_downloads: 4
 
     source:
       storage_uri: "hf://meta-llama/Llama-3.2-1B-Instruct"
@@ -66,7 +75,7 @@ data:
         region: "us-chicago-1"
 ```
 
-`local_path` is the agent's working directory: this copy downloads the full snapshot there before it uploads. The `checksum` block is optional; see [Checksums on OCI targets](#checksums-on-oci-targets). Everything else keeps its default from [Configuration](#configuration).
+`local_path` is the agent's working directory: this copy downloads the full snapshot there before it uploads. The agent has no built-in values for the `replica` transfer settings, which every run requires, or for the hub keys, which an `hf://` source requires — a run without them fails at startup. The values above are the ones the agent image bundles in its own config file; see [The `replica` transfer settings](#the-replica-transfer-settings). The `checksum` block is optional; see [Checksums on OCI targets](#checksums-on-oci-targets). Everything else keeps its default from [Configuration](#configuration).
 
 The token stays out of the ConfigMap. An environment variable named `OME_AGENT_` plus a key's path — uppercased, with dots turned into underscores — sets or overrides that key: `OME_AGENT_HF_TOKEN` sets `hf_token`, and `OME_AGENT_SOURCE_STORAGE_URI` overrides `source.storage_uri`. To override a key under `source.oci` or `target.oci`, such as `target.oci.obo_token`, also put the key in the config file; the variable then replaces its value.
 
@@ -183,7 +192,20 @@ The top-level settings, with their defaults:
 
 Before any data moves, the agent lists the source — the repository's files at the branch, the bucket's objects under the prefix, or the files under the sub-path — and sums their sizes. When the check is on and the total exceeds the limit, the run fails with `Model weights exceed size limit`; when the source holds no files, with `No model weights exist in the model folder`.
 
-A commented sample config ships in the OME repository at [`config/ome-agent/ome-agent.yaml`](https://github.com/ome-projects/ome/blob/main/config/ome-agent/ome-agent.yaml). It also carries keys for the other `ome-agent` subcommands, which the replica command ignores.
+A commented sample config ships in the OME repository at [`config/ome-agent/ome-agent.yaml`](https://github.com/ome-projects/ome/blob/main/config/ome-agent/ome-agent.yaml). It also carries keys for the other `ome-agent` subcommands, which the replica command ignores. The agent image bundles this file at `/ome-agent.yaml`, but the agent reads only the file `--config` names, so a hand-written config must carry the required settings itself — or supply them through the environment, the way [Step 1](#step-1-write-the-replication-config) supplies `hf_token`.
+
+### The `replica` transfer settings
+
+Every run requires the four keys under `replica`. The agent has no built-in values for them, and a run that leaves one unset, zero or negative fails at startup with `replica.upload_chunk_size_mb must be set and positive in the agent config`, naming the first key that fails — whatever the pair, even a `pvc://` → `pvc://` copy that never touches a bucket:
+
+| Key | Description |
+| --- | --- |
+| `replica.upload_chunk_size_mb` | Part size, in MiB, of a multipart upload to OCI Object Storage. |
+| `replica.upload_threads` | Parallel parts of one uploaded file. |
+| `replica.download_chunk_size_mb` | Part size, in MiB, of a multipart download from OCI Object Storage. |
+| `replica.download_threads` | Parallel parts of one downloaded object. |
+
+`num_connections` sets how many files move at once; these settings set the part size and the parallel parts within each file. The agent image's own config file sets `upload_chunk_size_mb: 50`, `upload_threads: 10`, `download_chunk_size_mb: 20` and `download_threads: 20`, as the config in [Step 1](#step-1-write-the-replication-config) does.
 
 ### The `source` and `target` blocks
 
@@ -191,7 +213,7 @@ Both sides require `storage_uri`, and each side must enable the client that matc
 
 - An `oci://` side needs `oci.enabled: true` in its block. Without it, the run fails at startup with `required Source.OCIOSDataStore is nil`, or `Target.OCIOSDataStore` for the target.
 - A `pvc://` side needs `pvc.enabled: true`. Without it: `required Source.PVCFileSystem is nil`, or `Target.PVCFileSystem`.
-- An `hf://` source needs no flag; the Hub client is always available.
+- An `hf://` source needs no `enabled` flag: the agent builds the hub client whenever the source URI is `hf://`, and only then. The client requires the top-level keys `endpoint` and `max_concurrent_downloads` below.
 
 The OCI keys sit under `source.oci` and `target.oci`, so the two sides can use different regions, tenancies and credentials:
 
@@ -204,15 +226,17 @@ The OCI keys sit under `source.oci` and `target.oci`, so the two sides can use d
 | `enable_obo_token` | `false` | Authenticate with an on-behalf-of token. |
 | `obo_token` | unset | The OBO token. Required when `enable_obo_token` is `true`. |
 
-A Hugging Face source reads top-level keys:
+A Hugging Face source reads top-level keys. The other pairs need none of them, since the hub client is only built for an `hf://` source:
 
 | Key | Default | Description |
 | --- | --- | --- |
 | `hf_token` | unset | Token for gated or private repositories. |
-| `endpoint` | `https://huggingface.co` | Hub endpoint. |
-| `cache_dir` | `/tmp/.cache/huggingface` | Hub cache directory. |
-| `max_concurrent_downloads` | `4` | Parallel download workers. A `0` means the default. |
+| `endpoint` | — (required) | Hub endpoint: `https://huggingface.co` for the public Hub. |
+| `cache_dir` | unset | Hub cache directory. When unset, the hub library picks its own location. |
+| `max_concurrent_downloads` | — (required) | Parallel download workers. Must be greater than 0. |
 | `enable_dedup` | `false` | Xet chunk deduplication. |
+
+An `hf://` run without `endpoint` fails at startup with `endpoint must be set in the agent config`, and one whose `max_concurrent_downloads` is unset or `0` with `max_concurrent_downloads must be set and positive in the agent config`.
 
 ## How each pair moves data
 
@@ -296,6 +320,14 @@ The URI schemes aren't one of the six pairs in [Supported pairs and storage URIs
 ### `required Source.OCIOSDataStore is nil`
 
 A side's URI is `oci://` but its block doesn't set `oci.enabled: true`. The matching `pvc://` mistake fails with `required Source.PVCFileSystem is nil`, and the target side names `Target` instead. These fail at startup, before the agent runs, so the message is in the pod's log. Enable the client that matches each side's scheme, as in [The `source` and `target` blocks](#the-source-and-target-blocks).
+
+### `replica.upload_chunk_size_mb must be set and positive in the agent config`
+
+The config file doesn't set the four transfer settings under `replica`, which every run requires and which have no built-in values. The same message names `replica.upload_threads`, `replica.download_chunk_size_mb` or `replica.download_threads` when that key is the one left unset, zero or negative. The run fails at startup, so the message is in the pod's log. Set the four keys, as in [The `replica` transfer settings](#the-replica-transfer-settings) — the agent image's bundled config file carries them, but the agent reads only the file `--config` names, so a ConfigMap like [Step 1](#step-1-write-the-replication-config)'s must carry them itself.
+
+### `endpoint must be set in the agent config`
+
+The source is `hf://` but the config doesn't set the hub client's required keys, which have no built-in values. Set the top-level `endpoint` — `https://huggingface.co` for the public Hub — and `max_concurrent_downloads`, which must be greater than 0: a run that sets only the endpoint fails next with `max_concurrent_downloads must be set and positive in the agent config`. Both failures happen at startup and report in the pod's log. Only an `hf://` source reads these keys; see [The `source` and `target` blocks](#the-source-and-target-blocks).
 
 ### The run aborts on the size check
 
