@@ -86,7 +86,7 @@ make test
 make coverage
 ```
 
-`make test` runs `make fmt`, `make vet` and `make manifests`, installs setup-envtest and builds the Xet library. Then it runs the tests in `cmd/`, `pkg/` and `internal/`. A test that needs a Kubernetes API server starts its own with [envtest](https://book.kubebuilder.io/reference/envtest.html), which runs a local etcd and kube-apiserver for Kubernetes 1.30. When every test passes, the last line says so. `make coverage` then prints the coverage of `cmd/`, `pkg/` and `internal/`, and fails if their average is below the floor that `COVER_MIN` sets in the Makefile, currently 50%.
+`make test` runs `make fmt`, `make vet` and `make manifests`, installs setup-envtest and builds the Xet library. Then it runs the tests in `cmd/`, `pkg/` and `internal/`. A test that needs a Kubernetes API server starts its own with [envtest](https://book.kubebuilder.io/reference/envtest.html), which runs a local etcd and kube-apiserver for the Kubernetes version that `.envtest-k8s-version` in the repository root pins, currently 1.35. When every test passes, the last line says so. `make coverage` then prints the coverage of `cmd/`, `pkg/` and `internal/`, and fails if their average is below the floor that `COVER_MIN` sets in the Makefile, currently 50%.
 
 The tests don't need a cluster. To be sure that none of them reaches the cluster your kubeconfig points at, run them as `KUBECONFIG=/dev/null make test`.
 
@@ -96,11 +96,11 @@ The tests don't need a cluster. To be sure that none of them reaches the cluster
 
 ### Run one test
 
-Tests in packages that use envtest need `KUBEBUILDER_ASSETS`, the directory that holds envtest's etcd and kube-apiserver. `make envtest` installs setup-envtest into `bin/`, and `bin/setup-envtest use 1.30 -p path` downloads the binaries the first time, then prints their directory:
+Tests in packages that use envtest need `KUBEBUILDER_ASSETS`, the directory that holds envtest's etcd and kube-apiserver. `make envtest` installs setup-envtest into `bin/`, and `setup-envtest use` downloads the binaries the first time, then prints their directory. Take the version from `.envtest-k8s-version`, the file the Makefile's test targets read, so your test runs against the same control plane as `make test` and CI:
 
 ```bash
 make envtest
-KUBEBUILDER_ASSETS="$(bin/setup-envtest use 1.30 -p path)" go test ./pkg/webhook/admission/pod/... -run 'TestMutator_Handle$'
+KUBEBUILDER_ASSETS="$(bin/setup-envtest use "$(cat .envtest-k8s-version)" -p path)" go test ./pkg/webhook/admission/pod/... -run 'TestMutator_Handle$'
 ```
 
 `go test` prints `ok` and the package, `sigs.k8s.io/ome/pkg/webhook/admission/pod`.
@@ -391,7 +391,7 @@ Add a launch configuration to `.vscode/launch.json`:
 
 Start OME controller from Run and Debug. The Debug Console shows `Starting manager` when the controller has set up.
 
-To run and debug envtest tests from the editor, set `KUBEBUILDER_ASSETS` for the Go extension's tests in `.vscode/settings.json`, to the directory that `bin/setup-envtest use 1.30 -p path` prints:
+To run and debug envtest tests from the editor, set `KUBEBUILDER_ASSETS` for the Go extension's tests in `.vscode/settings.json`, to the directory that `bin/setup-envtest use "$(cat .envtest-k8s-version)" -p path` prints:
 
 ```json
 {
@@ -405,7 +405,7 @@ To run and debug envtest tests from the editor, set `KUBEBUILDER_ASSETS` for the
 
 Add a Go Build run configuration. Set Run kind to Package, Package path to `sigs.k8s.io/ome/cmd/manager`, Working directory to the repository root, and Program arguments to `--zap-encoder=console --metrics-bind-address=127.0.0.1:8080 --health-probe-addr=127.0.0.1:8081`. When you run or debug it, the Run window shows `Starting manager` when the controller has set up.
 
-To run envtest tests, add `KUBEBUILDER_ASSETS` to the environment variables of the Go Test configuration template, set to the directory that `bin/setup-envtest use 1.30 -p path` prints.
+To run envtest tests, add `KUBEBUILDER_ASSETS` to the environment variables of the Go Test configuration template, set to the directory that `bin/setup-envtest use "$(cat .envtest-k8s-version)" -p path` prints.
 
 ## Troubleshooting
 
