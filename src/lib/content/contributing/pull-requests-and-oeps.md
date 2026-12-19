@@ -125,6 +125,13 @@ PR Validation runs on pull requests into `main` or a `release-*` branch, and aga
 | Generated Code Drift | `make manifests generate`, then commit what changes. See [Change the API](development-setup.md#change-the-api). |
 | CLI cross-compile (CGO_ENABLED=0) | `make kubectl-ome-cross`, which prints the platforms as it builds them. |
 
+The Integration Tests and KIND Tests workflows run on the same pull requests, with checks of their own:
+
+| Check | Run it locally |
+|---|---|
+| Integration Tests (envtest) | `make integration-test`. It runs the Ginkgo suites in `tests/`, each against its own local kube-apiserver and etcd from [envtest](https://book.kubebuilder.io/reference/envtest.html), after it regenerates the manifests, installs envtest's binaries, vendors the optional CRDs and builds the Xet library. It needs a Rust toolchain, but no Docker and no cluster. The suites whose directory name ends in `_kind` run under KIND Tests instead. |
+| KIND Tests | On a pull request, the smoke tier: a few spec files of the coordination suite and the RawDeployment suite, against a real kubelet in clusters that [kind](https://kind.sigs.k8s.io/) starts in Docker. Locally, `make test-kind` runs the coordination suite and `make test-kind-raw` the RawDeployment suite. Both need a running Docker daemon and kind, which `make kind` installs into `bin/`, and `GINKGO_FOCUS` narrows a run to matching specs, as in `make test-kind GINKGO_FOCUS='PD per-Component'`. A failed job uploads its clusters' logs as an artifact. |
+
 Other checks run only on some pull requests:
 
 | Check | Runs on |
@@ -138,7 +145,7 @@ Other checks run only on some pull requests:
 
 Every pull request needs a code review, including pull requests from project members. GitHub asks the code owners of the files you change, listed in [`.github/CODEOWNERS`](https://github.com/ome-projects/ome/blob/main/.github/CODEOWNERS), for a review. Answer every comment. When one is unclear, or you disagree, discuss it in the thread.
 
-After the merge, the PR Push Validation workflow tests and builds `main` again, and scans it with Trivy. The integration tests in `tests/` don't run in CI.
+After the merge, the PR Push Validation workflow tests and builds `main` again, and scans it with Trivy. The [Integration Tests and KIND Tests](#checks-that-run-on-your-pull-request) workflows run again too, and on `main`, KIND Tests runs its full tier: every spec group of `tests/integration/kind-spec-groups.json`, one job per group, not just the pull request's smoke jobs.
 
 ## When you need an OEP
 
