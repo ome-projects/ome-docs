@@ -7,8 +7,9 @@ When an [InferenceService](../../concepts/serving/inference-services.md) names a
 
 ## The ranking order
 
-OME ranks the runtimes that qualify for the model. A runtime qualifies when:
+OME ranks the runtimes that qualify for the model. OME resolves each runtime's [`ome.io/inherit-from` chain](../../concepts/runtimes/runtime-inheritance.md) first, and every check below reads the merged spec. A runtime qualifies when:
 
+- its chain resolves, when it has one
 - it isn't disabled
 - it passes the [accelerator-class](runtime-accelerator-class-matching.md) and [deployment-mode](runtime-deployment-mode-matching.md) checks
 - one of its `supportedModelFormats` entries [matches the model](../../concepts/runtimes/serving-runtimes.md#supported-model-formats), and the model's size fits its [`modelSizeRange`](model-size-range-matching.md)
@@ -32,7 +33,7 @@ To make OME pick the runtime you want:
 - Override the cluster's runtimes in one namespace with a ServingRuntime there that supports the model and sets `autoSelect: true` on an entry.
 - Name the runtime in `spec.runtime.name`. OME then uses it, so the choice holds when you add or change other runtimes. See [Reference a runtime explicitly](../../guides/deploy-models/reference-a-runtime-explicitly.md).
 
-When OME picks a runtime, it matches and renders the runtime's own spec, without [inheritance](../../concepts/runtimes/runtime-inheritance.md#when-the-merged-spec-applies), so name a child runtime instead of setting `autoSelect: true` on it.
+When OME picks a runtime, it matches, scores and renders the merged spec of a runtime that [inherits](../../concepts/runtimes/runtime-inheritance.md#when-the-merged-spec-applies), so `autoSelect: true` works on a child runtime, and the entry that scores it — with its `weight`s and `priority` — can come from a parent. A runtime whose chain doesn't resolve never qualifies.
 
 ## How the score is computed
 
