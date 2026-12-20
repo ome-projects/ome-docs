@@ -388,7 +388,7 @@ Each message is the group and its status message, as in `coordination group 0 su
 
 ### The `CoordinationAdvisory` condition
 
-While two or more of a service's components run as [OMENative](../omenative/overview.md) and `spec.rollout` declares no blue-green or rolling-update group, OME keeps a `CoordinationAdvisory` condition `True` in `status.conditions`. It's a hint, not a problem: the ungrouped components roll out on their own, exactly as a spec without groups asks, OME reads the condition nowhere, and the service's `Ready` condition doesn't depend on it.
+While two or more of a service's components run as [OMENative](../omenative/overview.md) and `spec.rollout` declares no blue-green or rolling-update group, OME keeps a `CoordinationAdvisory` condition `True` in `status.conditions`. It's a hint, not a problem: the ungrouped components roll out on their own, exactly as a spec without groups asks, no rollout behavior reads the condition, and the service's `Ready` condition doesn't depend on it.
 
 | Status | Reason | When |
 | --- | --- | --- |
