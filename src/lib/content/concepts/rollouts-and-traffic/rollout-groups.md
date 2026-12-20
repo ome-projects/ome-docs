@@ -6,7 +6,7 @@ since: v1.3
 
 A rollout group rolls a change out to components of an [InferenceService](../serving/inference-services.md) as a unit. Put the engine and the decoder in one group, and prefill and decode move to each new revision together, by blue-green, rolling update or canary. A canary moves capacity in steps, and a step can wait for a timer, for you, or for Prometheus analysis that advances the canary or rolls it back.
 
-You declare up to four groups in `spec.rollout.groups`. A component can be in only one group, and a component in no group rolls out on its own.
+You declare up to four groups in `spec.rollout.groups`. A component can be in only one group, and a component in no group rolls out on its own. Declare no groups at all while two or more components run as OMENative, and the service shows the [`CoordinationAdvisory` condition](#the-coordinationadvisory-condition) and a one-time hint event — a suggestion to group them, not a problem.
 
 Groups need [OMENative](../omenative/overview.md) declared on the InferenceService, with `spec.deploymentMode: OMENative` or the component's `ome.io/deploymentMode` annotation. A component that's OMENative only because of its `leader` and `worker`, or its runtime, doesn't count, as [Opt in to OMENative](../architecture/deployment-modes.md#opt-in-to-omenative) explains. A single-node component runs as RawDeployment by default, where a change is a plain Deployment update, with no group.
 
@@ -300,7 +300,7 @@ Each canary group rolls out on its own, alongside the other groups. The other gr
 
 ## Observe a group in status
 
-OME reports where each blue-green or rolling-update group stands — a [sequence](#roll-components-one-at-a-time) included — in `status.rolloutCoordination.groups`, rolls the groups up into the `RolloutCoordinationReady` condition, and records [events](#the-transition-events) on the InferenceService at a rollout's turning points. The surface exists only while the service declares such groups: a canary group reports through [`status.components.<component>.rolloutPhase`](../../reference/rollouts/canary-progression.md#phases) instead, and a component in no group has only its [`rolloutHold`](../architecture/deployment-modes.md#lifecycle-status).
+OME reports where each blue-green or rolling-update group stands — a [sequence](#roll-components-one-at-a-time) included — in `status.rolloutCoordination.groups`, rolls the groups up into the `RolloutCoordinationReady` condition, and records [events](#the-transition-events) on the InferenceService at a rollout's turning points. The surface exists only while the service declares such groups: a canary group reports through [`status.components.<component>.rolloutPhase`](../../reference/rollouts/canary-progression.md#phases) instead, and a component in no group has only its [`rolloutHold`](../architecture/deployment-modes.md#lifecycle-status). One condition works the other way, appearing only without groups: the [`CoordinationAdvisory` hint](#the-coordinationadvisory-condition).
 
 Each group gets one entry, named by its position in `spec.rollout.groups`, as a string: the first group is `"0"`. A [sequence](#roll-components-one-at-a-time) collapses into one entry, `0`. Read the group of `mistral-pd` while it rolls:
 
@@ -385,6 +385,32 @@ OME records an event on the InferenceService when a group enters these phases �
 | `CoordinationGroupCompleted` | Normal | The group returns to `Idle`. |
 
 Each message is the group and its status message, as in `coordination group 0 surging: creating new-revision pods`. Entering `Failed` records the `CoordinationGroupFailed` Warning that [Choose a progression](#choose-a-progression) describes; entering `Waiting`, `ScalingDown`, `Staged` or `Paused` records nothing. A group first observed already in one of these phases records that event; one first observed at rest records nothing. In a sequence, `CoordinationGroupSurging` fires once per member. `CoordinationGroupCompleted` fires when the base phase returns to `Idle`: between members while the sequence waits — out a [`soak`](#roll-components-one-at-a-time), or for a change to the next member — and when the sequence finishes. With no wait, the base phase moves straight from a finished member to the next member's `Surging`, with no `CoordinationGroupCompleted` between them. A sequence also records the Normal `SequentialAwaitingNext` event as it enters the wait, and the `SequentialNextSpecBumpDeferred` Warning for a member edited before its turn: [Roll components one at a time](#roll-components-one-at-a-time) describes both.
+
+### The `CoordinationAdvisory` condition
+
+While two or more of a service's components run as [OMENative](../omenative/overview.md) and `spec.rollout` declares no blue-green or rolling-update group, OME keeps a `CoordinationAdvisory` condition `True` in `status.conditions`. It's a hint, not a problem: the ungrouped components roll out on their own, exactly as a spec without groups asks, OME reads the condition nowhere, and the service's `Ready` condition doesn't depend on it.
+
+| Status | Reason | When |
+| --- | --- | --- |
+| `True` | `NoCoordinationGroup` | The advisory applies. The message counts the components: `3 OMENative Components ([engine decoder router]) roll independently; declare a spec.rollout.coordination group to coordinate them`. |
+| `False` | `CoordinationDeclaredOrNotApplicable` | An edit declared a blue-green or rolling-update group, or left one component in the count. A service that never drew the advisory never carries the condition. |
+
+As the condition turns `True`, OME also records one Normal `ConsiderCoordinationGroup` event on the InferenceService: `InferenceService has 3 OMENative Components ([engine decoder router]) but no spec.rollout.coordination block declared; consider adding a coord group to define rollout behavior across them`. The `True` condition is the event's memory: while it holds, later reconciles record nothing, and resolving it re-arms the event, so dropping the groups later brings the advisory back with a new event. Both messages say `spec.rollout.coordination`; the block to declare is `spec.rollout.groups`.
+
+Two rules set the count and what counts as declared:
+
+- The count is of components that run as OMENative, the resolved mode: one that's OMENative only through its runtime, or its `leader` and `worker`, counts here, even though a group can't name it until the service [declares OMENative](../architecture/deployment-modes.md#opt-in-to-omenative). Components a [canary](#canary) group lists leave the count, since the canary drives them.
+- Any blue-green or rolling-update group counts as declared, even one that lists none of the ungrouped components, and a canary group doesn't: a router canary beside an ungrouped engine and decoder draws the advisory all the same. An edit that empties the count — a canary group over every OMENative component, say — writes nothing more: the condition stays as it was until a later edit puts a component back in the count.
+
+Apply `mistral-pd` from [Roll prefill and decode together](#roll-prefill-and-decode-together) without its `rollout` block, and all three of its components count. Read the condition:
+
+```bash
+kubectl get inferenceservice mistral-pd -n mistral-demo -o jsonpath='{.status.conditions[?(@.type=="CoordinationAdvisory")].status}{" "}{.status.conditions[?(@.type=="CoordinationAdvisory")].message}{"\n"}'
+```
+
+```output
+True 3 OMENative Components ([engine decoder router]) roll independently; declare a spec.rollout.coordination group to coordinate them
+```
 
 ## What admission rejects
 
