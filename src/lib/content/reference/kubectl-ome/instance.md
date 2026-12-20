@@ -46,7 +46,7 @@ The subcommands then keep only the InferenceReplicas that record the InferenceSe
 
 A standalone replica claims no InferenceService, so no subcommand shows its Instances. Read them from the replica itself: in `kubectl get inferencereplica pool-a -n prod -o yaml`, they're the rows of `status.instanceStatuses`, or of `status.instanceStatusColumns` when `status.instanceStatusEncoding` is `ColumnarV2`. [`kubectl ome get ir`](get.md#inferencereplicas-columns) finds standalone replicas: their PARENT column shows `-`.
 
-An InferenceService whose [`spec.replicaRefs`](../../concepts/serving/inference-services.md#referenced-replicas) fronts standalone replicas writes nothing on them, so they don't claim it, and it has no InferenceReplicas of its own. Its report is empty while the fronted pools serve:
+An InferenceService whose [`spec.replicaRefs`](../../concepts/serving/inference-services.md#referenced-replicas) fronts standalone replicas has no InferenceReplicas of its own, and the fronted replicas never claim it. The service does write on them: while it declares a `spec.rollout`, it holds their rollout-control fields — the pause in `spec.paused`, the canary partition in `spec.pacing.partition` — and stamps the `ome.io/composed-fields` annotation, whose value names the service and the fields it holds; it releases them all once it no longer declares the rollout. But a write isn't a claim: the hold sets none of the markers above — no `spec.parentRef`, no label, no owner reference. So the report is empty while the fronted pools serve, even mid-rollout:
 
 ```bash
 kubectl ome instance list front -n prod
