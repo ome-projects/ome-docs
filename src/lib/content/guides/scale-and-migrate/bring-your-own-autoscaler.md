@@ -92,7 +92,7 @@ Whichever autoscaler you run:
 
 - Point one autoscaler at each target. Two overwrite each other's counts.
 - Set the bounds in your autoscaler. OME passes `minReplicas` and `maxReplicas` only to the autoscalers that it creates.
-- On OMENative, keep your autoscaler's minimum at 1 or more. OME sets a count of 0 back to `minReplicas`, or to 1 when `minReplicas` is unset or 0.
+- On OMENative, keep your autoscaler's minimum at 1 or more. OME sets a count of 0 back to `minReplicas`. When `minReplicas` is unset or 0, it uses the `defaultMinReplicas` of the [replica defaults](../operate-ome/set-replica-defaults.md), 1 in the shipped config, and a single Instance when the config sets no default either.
 
 === "HorizontalPodAutoscaler"
 
@@ -214,7 +214,7 @@ Something other than your autoscaler sets the count. Read the class that OME app
 kubectl get inferenceservice chat -n prod -o jsonpath='{.status.components.engine.autoscaler.class}'
 ```
 
-- `None`: when `minReplicas` is 1 or more, as it is by default, OME sets the count back to it. Set `class: External`.
+- `None`: OME sets the count back to `minReplicas`. On OMENative, an unset `minReplicas` comes from the `defaultMinReplicas` of the [replica defaults](../operate-ome/set-replica-defaults.md) — 1 in the shipped config, not built into OME. Set `class: External`.
 - `HPA` or `KEDA`: OME's own autoscaler scales the component too. Put the `autoscaler` block under the component that your autoscaler targets. `specSource` in the same status says where the class came from.
 - `External`: a second autoscaler targets the same object, or yours writes 0 to an OMENative component. Keep one autoscaler per target, with a minimum of 1 or more.
 
