@@ -138,10 +138,10 @@ In the chart, `mode: Reported` without the rest of the poll stops the controller
 
 A cluster's guaranteed count is the sum, over the engine and the decoder, of the `maxReplicas` that the cluster's copy gets:
 
-- In mode `Split`, each component counts the top of the cluster's [replica band](../../concepts/rollouts-and-traffic/traffic-map.md#how-a-split-placement-divides-the-replicas): its `max`-side share, its [`maxPerCluster` cap](../../concepts/rollouts-and-traffic/traffic-map.md#a-cap-on-each-clusters-share), or its fixed share when the copy can't grow.
-- In every other mode, each cluster runs the whole spec, so each component counts the service's own `maxReplicas`, or its `minReplicas` when it declares no `maxReplicas`.
+- In modes `Split` and [`SplitByCapacity`](overview.md#placement), which divide the replicas across the clusters, each component counts the top of the cluster's [replica band](../../concepts/rollouts-and-traffic/traffic-map.md#how-a-split-placement-divides-the-replicas): its `max`-side share, its [`maxPerCluster` cap](../../concepts/rollouts-and-traffic/traffic-map.md#a-cap-on-each-clusters-share), or its fixed share when the copy can't grow.
+- In `Single` and `All`, each cluster runs the whole spec, so each component counts the service's own `maxReplicas`, or its `minReplicas` when it declares no `maxReplicas`.
 - The router never counts. The engine and decoder counts are summed, not paired, so when every replica uses the same accelerators, the sum weighs the cluster in proportion to the accelerators it's guaranteed.
-- The count is 0 when the engine or the decoder is guaranteed nothing on the cluster, which can't serve without it. Outside mode `Split`, a component that declares neither `maxReplicas` nor `minReplicas` is guaranteed nothing.
+- The count is 0 when the engine or the decoder is guaranteed nothing on the cluster, which can't serve without it. In `Single` and `All`, a component that declares neither `maxReplicas` nor `minReplicas` is guaranteed nothing.
 
 The cluster's weight is its guaranteed count times its [capacity factor](weight-traffic-for-heterogeneous-clusters.md), while a replica is ready there. The live counts gate the weight, but never scale it: a cluster with no ready replica — or [one the control plane can't read](../../concepts/rollouts-and-traffic/traffic-map.md#a-cluster-the-control-plane-cant-read) — weighs 0, and one ready replica earns the whole guaranteed count. A probe gate, a drain or a placement move holds a cluster at 0 as in any other mode. Nothing else moves the weights.
 
