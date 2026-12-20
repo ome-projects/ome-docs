@@ -174,7 +174,7 @@ HuggingFace/Xet download progress: downloaded_bytes=1259853824 total_bytes=24716
 - `last_progress_age` — how long ago `downloaded_bytes` or `completed_files` last grew, or `unavailable` until one of them first does.
 - `completed_files` — files downloaded completely.
 
-The line runs on a timer, not on the download's own reports, so a download that reports no progress still shows in the log, as `HuggingFace/Xet download progress: unavailable (no progress updates received); elapsed=1m30s`.
+The line runs on a timer, not on the download's own reports, so a download that reports nothing still shows in the log, as `HuggingFace/Xet download progress: unavailable (no progress updates received); elapsed=1m30s`.
 
 Check the Job's count:
 
