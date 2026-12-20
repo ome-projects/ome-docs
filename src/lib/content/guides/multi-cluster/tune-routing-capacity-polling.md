@@ -5,7 +5,7 @@ status: preview
 since: v1.3
 ---
 
-A capacity poll lets a workload cluster cap its share of an [InferenceService](../../concepts/serving/inference-services.md)'s traffic at what it can serve. The control plane asks the cluster how many of the service's replicas can serve now, and counts no more than that in the cluster's [TrafficMap](../../concepts/rollouts-and-traffic/traffic-map.md) weight. Use it when a cluster knows better than the control plane what can serve: for example, how many of its [engine and decoder](../../concepts/serving/inference-services.md#components) pairs work together during a rollout. By default, in `Ceiling` mode, a report can lower a cluster's weight but never raise it, and a failed poll leaves the weight as it would be without one. [Reported mode](#reported-mode) makes the report the cluster's capacity instead: it replaces the replica count rather than capping it.
+A capacity poll lets a workload cluster cap its share of an [InferenceService](../../concepts/serving/inference-services.md)'s traffic at what it can serve. The control plane asks the cluster how many of the service's replicas can serve now, and counts no more than that in the cluster's [TrafficMap](../../concepts/rollouts-and-traffic/traffic-map.md) weight. Use it when a cluster knows better than the control plane what can serve: for example, how many of its [engine and decoder](../../concepts/serving/inference-services.md#components) pairs work together during a rollout. By default, in `Ceiling` mode, a report can lower a cluster's weight but never raise it, and a failed poll leaves the weight as it would be without one. [Reported mode](#reported-mode) makes the report the cluster's capacity instead: it replaces the replica count rather than capping it. A third mode, [`StaticWeights`](#staticweights-mode), runs no poll at all: it weighs each cluster by the replicas it's guaranteed, so a cluster's share doesn't move as it scales.
 
 Multi-cluster routing is alpha, still in development, and off by default. Its API, the capacity settings included, can change without notice. You turn it on with the `ome-resources` chart's values `ome.multicluster.enabled`, `ome.multicluster.role` and `ome.multicluster.config.routing.enabled`, as [Step 1](#step-1-set-the-operator-defaults) shows.
 
@@ -132,6 +132,59 @@ worker-b 1 1 Endpoint 2 2
 
 In the chart, `mode: Reported` without the rest of the poll stops the controller from starting: see [The controller rollout doesn't finish](#the-controller-rollout-doesnt-finish). In `spec.routing.capacity`, the API server rejects it, with the message from [Step 2](#step-2-set-a-poll-for-one-service). Like any other capacity change, switching modes starts the homes over with no readings.
 
+## StaticWeights mode
+
+`mode: StaticWeights` weighs each cluster by the replicas it's guaranteed, not the replicas it runs, and polls no endpoint: no reporter, no route, and none of the poll fields. Use it to pin each cluster's share of the traffic. In the other modes the weight follows the live counts, so a cluster that autoscales its engine up under load pulls traffic from the other clusters; in `StaticWeights` the weight holds still while the cluster scales inside its band.
+
+A cluster's guaranteed count is the sum, over the engine and the decoder, of the `maxReplicas` that the cluster's copy gets:
+
+- In mode `Split`, each component counts the top of the cluster's [replica band](../../concepts/rollouts-and-traffic/traffic-map.md#how-a-split-placement-divides-the-replicas): its `max`-side share, its [`maxPerCluster` cap](../../concepts/rollouts-and-traffic/traffic-map.md#a-cap-on-each-clusters-share), or its fixed share when the copy can't grow.
+- In every other mode, each cluster runs the whole spec, so each component counts the service's own `maxReplicas`, or its `minReplicas` when it declares no `maxReplicas`.
+- The router never counts. The engine and decoder counts are summed, not paired, so when every replica uses the same accelerators, the sum weighs the cluster in proportion to the accelerators it's guaranteed.
+- The count is 0 when the engine or the decoder is guaranteed nothing on the cluster, which can't serve without it. Outside mode `Split`, a component that declares neither `maxReplicas` nor `minReplicas` is guaranteed nothing.
+
+The cluster's weight is its guaranteed count times its [capacity factor](weight-traffic-for-heterogeneous-clusters.md), while a replica is ready there. The live counts gate the weight, but never scale it: a cluster with no ready replica — or [one the control plane can't read](../../concepts/rollouts-and-traffic/traffic-map.md#a-cluster-the-control-plane-cant-read) — weighs 0, and one ready replica earns the whole guaranteed count. A probe gate, a drain or a placement move holds a cluster at 0 as in any other mode. Nothing else moves the weights.
+
+Set the mode alone, without the poll fields. In the chart's values:
+
+```yaml
+ome:
+  multicluster:
+    config:
+      routing:
+        capacity:
+          mode: StaticWeights
+```
+
+A `path` beside the mode there stops the controller from starting: see [The controller rollout doesn't finish](#the-controller-rollout-doesnt-finish). For one InferenceService, set the mode in `spec.routing.capacity`, where the API server rejects it next to any poll field, with `StaticWeights polls no endpoint and must not be combined with capacity poll fields`. The block replaces the chart's poll as a whole, so the service polls nothing whatever the chart sets:
+
+```yaml
+spec:
+  routing:
+    capacity:
+      mode: StaticWeights
+```
+
+To opt one service out of a chart-wide `StaticWeights`, give it a poll of its own, or `disabled: true` for plain replica counts, as [Turn the poll off](#turn-the-poll-off) shows.
+
+On the TrafficMap, `spec.capacityMode` is `StaticWeights`, and each entry carries its count in `capacity.guaranteedReplicas`. The entry keeps `allocated` and `ready` for diagnosis, `factor` shows as usual, and `source` stays `ControlPlane`: the count comes from the spec and the placement plan, not from an endpoint. For the InferenceService `qwen3-0-6b`, placed in mode `All` on `worker-a` and `worker-b` with an engine of `minReplicas: 2` and `maxReplicas: 4`, each cluster is guaranteed the whole `maxReplicas`, 4. List the entries:
+
+```bash
+kubectl get trafficmap qwen3-0-6b -n qwen3-0-6b \
+  -o jsonpath='{range .spec.entries[*]}{.cluster}{" "}{.weight}{" "}{.capacity.guaranteedReplicas}{" "}{.capacity.allocated}{" "}{.capacity.ready}{"\n"}{end}'
+```
+
+When `worker-a` has autoscaled to four replicas while `worker-b` runs two:
+
+```output
+worker-a 1 4 4 4
+worker-b 1 4 2 2
+```
+
+The clusters split the traffic evenly — 4:4, reduced to 1 and 1 — and `worker-a`'s two extra replicas pull no traffic from `worker-b`, where the live counts alone would weigh them 2 to 1.
+
+Since nothing polls, the [`CapacityFallback` condition](../../concepts/rollouts-and-traffic/traffic-map.md#capacityfallback) stays `False` with the reason `CapacityPollingDisabled`, and the `ome_trafficmap_capacity_fallback_homes` gauge isn't recorded. One failure shows on the entries instead: when OME can't work out a cluster's guaranteed count — for example, the service declares no `engine`, `decoder` or `router` block to read a size from — the entry keeps its replica-based weight, carries no `guaranteedReplicas`, and its `capacity.fallbackReason` reads `guaranteed capacity is unavailable:`, then the error.
+
 ## Step 1: Set the operator defaults
 
 Set the poll for all routed InferenceServices under `ome.multicluster.config.routing.capacity`, in your `ome-resources` values file. Do this once they all have reporters: a service without one falls back on all its homes, and keeps its `CapacityFallback` condition `True`. To poll only some services, leave the block out, and give each a poll as in [Step 2](#step-2-set-a-poll-for-one-service).
@@ -163,7 +216,7 @@ Every control plane also sets [`placement.memberOperatorNamespace`](../operate-o
 
 | Field | What it sets |
 | --- | --- |
-| `mode` | `Ceiling`, the default: a report caps the cluster's weight. `Reported`: a report is the cluster's capacity. See [Reported mode](#reported-mode). |
+| `mode` | `Ceiling`, the default: a report caps the cluster's weight. `Reported`: a report is the cluster's capacity. See [Reported mode](#reported-mode). `StaticWeights`: no poll — the cluster weighs its guaranteed replicas, and the mode is set alone, without the poll fields. See [StaticWeights mode](#staticweights-mode). |
 | `path` | The path added to a home's endpoint, starting with `/`. Setting it turns the poll on. |
 | `method` | `GET` or `POST`. |
 | `format` | `Report`. |
@@ -202,7 +255,7 @@ deployment "ome-controller-manager" successfully rolled out
 
 ## Step 2: Set a poll for one service
 
-Give one InferenceService its own poll in its `spec.routing.capacity`, with or without a poll in the chart. It replaces the chart's poll as a whole, so set every field but `mode` and `options`. For endpoints that spread polls across several reporters, this poll keeps four readings, needs three to agree before it lowers a ceiling, and lets a reading count for four periods:
+Give one InferenceService its own poll in its `spec.routing.capacity`, with or without a poll in the chart. It replaces the chart's poll as a whole, so set every field but `mode` and `options` — unless the block sets [`mode: StaticWeights`](#staticweights-mode), which takes the mode alone. For endpoints that spread polls across several reporters, this poll keeps four readings, needs three to agree before it lowers a ceiling, and lets a reading count for four periods:
 
 ```yaml title="isvc.yaml"
 apiVersion: ome.io/v1beta1
@@ -360,6 +413,7 @@ The error names the setting. For example:
 - A period under [the observer's floor](#the-observer-limits) gives `routing.capacity.period (500ms) must be at least routing.observer.minPeriod (1s)`.
 - An observer limit set to 0 or `null` gives `routing.observer.maxSamples must be positive when routing is enabled`.
 - [`mode: Reported`](#reported-mode) without the poll's other fields gives `routing.capacity.mode Reported requires capacity polling`.
+- [`mode: StaticWeights`](#staticweights-mode) beside a `path` gives `routing.capacity.mode StaticWeights polls no endpoint; routing.capacity.path must be empty`.
 
 Fix the value in your values file, and run `helm upgrade` again.
 
