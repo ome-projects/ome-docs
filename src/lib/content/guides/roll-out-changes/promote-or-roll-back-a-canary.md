@@ -165,7 +165,7 @@ hint            Use -o json or -o yaml for full values.
 
 A rollback holds the rejected revision. The spec still asks for it, and `explain` shows it in REVISIONS as `rejected=`. The component stays on its stable revision until a change to the spec produces a revision other than the rejected and stable ones.
 
-The `ome.io/rollout-rollback` annotation stays on the InferenceService after the rollback, but the request is spent. You don't have to remove it before you apply a fix: when a change produces such a new revision, OME starts the fresh canary toward it and removes the annotation itself, so the lingering annotation doesn't roll the new canary back. While it's there, `pause`, `promote`, `rollback` and `repin` refuse, and so do `kubectl ome scale`, `kubectl ome runtime sync` and `kubectl ome migration start`. To use those commands, remove it:
+The `ome.io/rollout-rollback` annotation stays on the InferenceService after the rollback, but the request is spent. You don't have to remove it before you apply a fix: when a change produces such a new revision, OME starts the fresh canary toward it and removes the annotation itself, so the lingering annotation doesn't roll the new canary back. That's true only of a request OME applied: one stored too late, just as the canary completed, stays live and does roll the next canary back, as [A rollback that races the cutover](#a-rollback-that-races-the-cutover) explains. While it's there, `pause`, `promote`, `rollback` and `repin` refuse, and so do `kubectl ome scale`, `kubectl ome runtime sync` and `kubectl ome migration start`. To use those commands, remove it:
 
 ```bash
 kubectl annotate inferenceservice chat -n prod ome.io/rollout-rollback-
@@ -176,6 +176,15 @@ inferenceservice.ome.io/chat annotated
 ```
 
 Removing the annotation doesn't retry the rejected revision. A canary that its analysis rolled back holds the revision the same way, but without the annotation.
+
+### A rollback that races the cutover
+
+A rollback can lose a race against the canary's completion. OME applies a request at any point before the canary completes, even at the last step while the cutover still rolls. But a request stored just as OME completes the canary is too late to apply, and OME doesn't remove it either: the canary completes, no `CanaryRollbackIgnored` event is recorded, and the annotation stays — live, kept for the next canary.
+
+- When no new canary starts, OME removes the kept request on its next pass and records the `CanaryRollbackIgnored` warning event, `rollback requested for engine with no canary in flight; the request is removed`.
+- When a change starts a fresh canary first, as a fix pushed at about the same time does, the kept request is a live rollback against it: the fresh canary rolls back at its first step and holds the fix's revision as rejected.
+
+So when you roll back close to the end of a canary, check that the rollback was applied before you apply a fix. Run the `status` command from Step 1: PHASE `RollingBack` or `RolledBack` means it was. PHASE `Stable` with the annotation still set means the canary completed and the rollback never ran: remove the annotation, as shown above, before you push the fix.
 
 ## When a step never becomes ready
 
@@ -273,6 +282,12 @@ kubectl annotate inferenceservice chat -n prod ome.io/rollout-promote-
 ```output
 inferenceservice.ome.io/chat annotated
 ```
+
+### The canary completed despite a rollback, then the fix rolled back
+
+Your `rollback` raced the last step's cutover: the request was stored just as OME completed the canary, too late to apply. OME keeps such a request, live and with no `CanaryRollbackIgnored` event, and it rolls the next canary back at its first step — the fresh canary toward the fix you pushed. [A rollback that races the cutover](#a-rollback-that-races-the-cutover) explains the race.
+
+Remove the `ome.io/rollout-rollback` annotation if it's still set, as [Roll back the canary](#roll-back-the-canary) shows. The rolled-back canary holds the fix's revision as rejected, so applying the same fix again starts nothing: re-enter the canary with the `ome.io/rollout-resume` annotation, as [The service has no recognized pause](pause-and-resume-a-rollout.md#the-service-has-no-recognized-pause) shows, or push a change whose revision differs from the rejected and stable ones.
 
 ### Other refusals and errors
 
