@@ -52,7 +52,7 @@ kubectl ome logs llama-pool -n llama-demo -f
 
 It streams the replica's pods. They run on OMENative and carry the same labels as a service's pods, so the narrowing flags work unchanged; a full `--revision` name starts with the name you pass, here `llama-pool-engine-<hash>`.
 
-An InferenceService whose [`spec.replicaRefs`](../../concepts/serving/inference-services.md#referenced-replicas) fronts standalone replicas writes nothing on them and has no components of its own, so no pod anywhere carries the service's name. Given the service's name, the command always exits `1` with `no pods found`, even while the fronted pools serve behind its route. Read each pool with its replica's name instead. With `llama-fronted` fronting `llama-pool`:
+An InferenceService whose [`spec.replicaRefs`](../../concepts/serving/inference-services.md#referenced-replicas) fronts standalone replicas has no components of its own, and no pod anywhere carries its name: each pool's pods carry the pool's own name in `ome.io/inferenceservice`, as on any standalone replica. The service does write on the fronted replicas — while it declares a `spec.rollout`, it sets their `spec.paused` and `spec.pacing.partition` and stamps the `ome.io/composed-fields` annotation on them — but those writes land on the InferenceReplica objects, never on their pods' labels, and the command selects pods purely by label. So given the service's name, it always exits `1` with `no pods found`, even while the fronted pools serve behind its route. Read each pool with its replica's name instead. With `llama-fronted` fronting `llama-pool`:
 
 ```bash
 kubectl ome logs llama-fronted -n llama-demo
