@@ -33,7 +33,7 @@ Start with the smallest InferenceService, then add what you need: a runtime you 
 
 -   **[Select accelerators](deploy-models/select-accelerators.md)**
 
-    Pick the AcceleratorClass for the engine and decoder by naming a class, or let OME choose one with the BestFit, Cheapest, MostCapable or FirstAvailable policy.
+    Pick the AcceleratorClass for the engine, decoder and encoder by naming a class, or let OME choose one with the BestFit, Cheapest, MostCapable or FirstAvailable policy.
 
 -   **[Configure pod disruption budgets](deploy-models/configure-pod-disruption-budgets.md)**
 

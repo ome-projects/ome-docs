@@ -249,7 +249,7 @@ The pre-configured multi-node runtimes read the `LWS_*` environment variables th
 
 ## Accelerator selection
 
-When the runtime lists accelerator classes in `acceleratorRequirements`, OME can pick an [accelerator class](../runtimes/accelerator-classes.md#how-services-choose-a-class) for the engine and the decoder. The class sets their node selector and, when the runner sets none, their GPU resources. Name a class in `spec.acceleratorSelector` or in a component's `acceleratorOverride`, or a policy, such as `Cheapest`, that picks one. Otherwise, OME picks no class. [Select accelerators](../../guides/deploy-models/select-accelerators.md) shows how.
+When the runtime lists accelerator classes in `acceleratorRequirements`, OME can pick an [accelerator class](../runtimes/accelerator-classes.md#how-services-choose-a-class) for the engine, the decoder and the encoder. The class sets their node selector and, when the runner sets none, their GPU resources. Name a class in `spec.acceleratorSelector` or in a component's `acceleratorOverride`, or a policy, such as `Cheapest`, that picks one. Otherwise, OME picks no class. [Select accelerators](../../guides/deploy-models/select-accelerators.md) shows how.
 
 ## Scaling {since=v1.3}
 

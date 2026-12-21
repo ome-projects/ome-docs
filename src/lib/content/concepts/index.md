@@ -103,7 +103,7 @@ To divide a cluster's GPUs among teams with AcceleratorQuota, see [Set accelerat
 
 -   **[Accelerator classes](runtimes/accelerator-classes.md)**
 
-    An AcceleratorClass names one type of GPU and the nodes that have it, so an InferenceService can run its engine and decoder on that type, picked by name or by policy.
+    An AcceleratorClass names one type of GPU and the nodes that have it, so an InferenceService can run its engine, decoder and encoder on that type, picked by name or by policy.
 
 </div>
 

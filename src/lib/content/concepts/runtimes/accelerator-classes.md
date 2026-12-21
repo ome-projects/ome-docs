@@ -1,9 +1,9 @@
 ---
 title: Accelerator classes
-description: "An AcceleratorClass names one type of GPU and the nodes that have it, so an InferenceService can run its engine and decoder on that type, picked by name or by policy."
+description: "An AcceleratorClass names one type of GPU and the nodes that have it, so an InferenceService can run its engine, decoder and encoder on that type, picked by name or by policy."
 ---
 
-An AcceleratorClass names one type of GPU in your cluster, such as the NVIDIA H100, and says which nodes have it. An [InferenceService](../serving/inference-services.md) picks a class for its engine and decoder, by name or with a policy that finds the best-fitting, cheapest or most capable one. OME then runs those pods on the class's nodes. A [serving runtime](serving-runtimes.md) lists the classes it runs on, and can tune its settings for each.
+An AcceleratorClass names one type of GPU in your cluster, such as the NVIDIA H100, and says which nodes have it. An [InferenceService](../serving/inference-services.md) picks a class for its engine, decoder and [encoder](../serving/inference-services.md#the-encoder), by name or with a policy that finds the best-fitting, cheapest or most capable one. OME then runs those pods on the class's nodes. A [serving runtime](serving-runtimes.md) lists the classes it runs on, and can tune its settings for each.
 
 OME installs no classes, and they're optional: without one, the pods keep the runtime's settings. Create a class for each GPU type when a runtime runs on more than one, or when you want OME to choose the GPU. A class is cluster-scoped, and creating one deploys nothing.
 
@@ -190,7 +190,7 @@ nvidia-l40s   nvidia   ada      48Gi     1
 
 ## How InferenceServices use a class {#how-services-choose-a-class}
 
-OME picks a class for the engine and the decoder when their runtime lists classes in `acceleratorRequirements.acceleratorClasses`. If the InferenceService names a class, in `spec.acceleratorSelector` or the component's `acceleratorOverride`, the component gets it. If it sets a `policy` there instead, the policy picks one of the runtime's classes that pass the constraints. With neither, the component gets no class: there's no default policy. [Select accelerators](../../guides/deploy-models/select-accelerators.md) shows both ways.
+OME picks a class for the engine, the decoder and the encoder when their runtime lists classes in `acceleratorRequirements.acceleratorClasses`. The router never gets one. If the InferenceService names a class, in `spec.acceleratorSelector` or the component's `acceleratorOverride`, the component gets it. If it sets a `policy` there instead, the policy picks one of the runtime's classes that pass the constraints. With neither, the component gets no class: there's no default policy. [Select accelerators](../../guides/deploy-models/select-accelerators.md) shows both ways.
 
 A policy ignores free capacity, so it can pick a class whose nodes are full or that no node matches yet. It filters and scores the classes with the constraints that govern the component: the `constraints` block of its `acceleratorOverride` when it sets one, else of `spec.acceleratorSelector`. The block applies whole, never merged, so an empty block in an override clears the service's constraints for that component. Constraints are optional, `BestFit` included: without `minMemory`, it ignores memory, and a class that states a `performance` figure beats one that doesn't; see [Policies](../../guides/deploy-models/select-accelerators.md#policies).
 
@@ -211,7 +211,7 @@ The InferenceService's status doesn't record the class. To see which class a com
 
 A change to a class reaches the InferenceServices that use it, even those pinned to a [runtime revision](runtime-revisions.md), because a revision doesn't include the class. Since v1.3, OME applies the change right away. On v1.2.2, an InferenceService picks it up the next time OME processes it for another reason.
 
-You can delete a class that runtimes and InferenceServices use, and it goes away at once. For an InferenceService that names the class, OME then records an `AcceleratorClassError` Warning event and stops updating the serving workload. The message reads `Failed to get accelerator class for engine: accelerator class nvidia-l40s not found at cluster scope`. The running pods keep serving, and OME retries until the class exists again or you name another one.
+You can delete a class that runtimes and InferenceServices use, and it goes away at once. For an InferenceService that names the class, OME then records an `AcceleratorClassError` Warning event and stops updating the serving workload. The message names the component whose class is missing — engine, decoder or encoder — and reads like `Failed to get accelerator class for engine: accelerator class nvidia-l40s not found at cluster scope`. The running pods keep serving, and OME retries until the class exists again or you name another one.
 
 Since v1.3, for an InferenceService with a policy, OME picks again from the runtime's other classes, or runs the pods without a class if none qualifies. On v1.2.2, the policy picks no class while any class that the runtime lists is missing.
 
