@@ -1,0 +1,140 @@
+---
+title: Tune placement and cluster connections
+description: Set how long a Single placement waits for a lost winning cluster to recover before OME re-places the InferenceService, and learn why a winner that merely can't be read never moves.
+status: preview
+---
+
+An [InferenceService](../../concepts/serving/inference-services.md) placed with `spec.placement.mode: Single` runs on one workload cluster: the winner of an admission race among the candidates, which keeps the service for as long as it holds it. This guide tunes what happens when the winner loses the service — the grace window `placement.winnerLostGrace`, which OME holds before it re-places the service, one minute by default — and explains why a winner that merely can't be read is never re-placed. The window is one of the settings in the `multicluster` entry of the `inferenceservice-config` ConfigMap; [Configure the controller](../operate-ome/configure-the-controller.md) covers its siblings: [the member read retry](../operate-ome/configure-the-controller.md#retry-a-failed-member-read-within-a-placement-pass), [the status pacing](../operate-ome/configure-the-controller.md#pace-a-placed-services-status-refresh) and [the probes that notice a lost cluster](../operate-ome/configure-the-controller.md#notice-a-lost-workload-cluster-sooner).
+
+Multi-cluster placement is alpha, still in development, and off by default. Its settings can change between releases. You turn it on with the `ome-resources` chart's values `ome.multicluster.enabled` and `ome.multicluster.role`, as [Set up multi-cluster serving](set-up-multi-cluster.md) shows.
+
+<div class="prerequisites" markdown>
+
+- A control-plane cluster with multi-cluster on in the control-plane role, installed with the `ome-resources` chart as the release `ome` in the namespace `ome`. You need Helm and `kubectl` access to it, and the values file that you installed with.
+- Workload clusters registered on the control plane as [WorkloadClusters](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-WorkloadCluster). The examples call them `cluster-a` and `cluster-b`.
+- An InferenceService placed with `spec.placement.mode: Single`, as [Placement](overview.md#placement) on the overview describes. The examples use `chat` in the namespace `prod`, placed on `cluster-a`.
+- `jq`, to read the JSON that OME keeps in ConfigMaps.
+
+</div>
+
+## How a lost winner is re-placed
+
+A `Single` placement writes the service's derived copy onto the nominated candidate clusters, lets each cluster's Kueue gate the copy's pods, and declares the first candidate, in name order, whose copy is admitted the winner. The winner keeps the service, OME removes the copies on the losers, and while the winner's copy stays admitted, nothing re-opens the race.
+
+Three observations count as losing the winner, and each one arms the same grace window:
+
+- **The copy is absent.** A read that reached the winner found no derived copy there — you deleted it, or something else did — or found it being deleted, or found a same-name InferenceService that fails OME's ownership checks.
+- **The registration is gone.** The winner's WorkloadCluster was deleted on the control plane.
+- **The copy lost admission.** The copy is still there, but it's no longer admitted — its cluster's Kueue took the quota back, for example. A copy that idles at a zero-replica minimum, is still scaling down to one, or hasn't yet applied the plan that sets one, isn't a loss.
+
+From the first reconcile pass that observes one of these, the controller holds placement for the window — `placement.winnerLostGrace`, the controller's built-in one minute unless you set it — and waits for the winner to recover. It holds rather than rewrites: a copy you deleted doesn't come back within the window. While the hold lasts, the service's `PlacementConverged` condition is `False` with the reason `AwaitingWinnerRecovery`, and `status.placement.phase` falls to `Pending` while the copy is absent, or `Admitting` while it holds unadmitted. Watch the condition:
+
+```bash
+kubectl get inferenceservice chat -n prod \
+  -o jsonpath='{range .status.conditions[?(@.type=="PlacementConverged")]}{.status} {.reason}: {.message}{"\n"}{end}'
+```
+
+```output
+False AwaitingWinnerRecovery: Waiting for member execution and routing to converge on the accepted allocation
+```
+
+A pass that reads the copy admitted again within the window ends the hold, and the winner keeps the service; the next loss starts a fresh window. Once the window has elapsed, the next pass re-opens the race among the eligible candidates — the Ready clusters that the service's affinity matches — and the service lands on whichever of them admits its copy first, which can be the old winner. With no eligible candidate, the hold continues until one appears or the winner recovers.
+
+Two things about the clock:
+
+- It starts when the controller first observes the loss, not when the loss happened, and the re-race starts on the first pass after the window has elapsed. Passes come at the status pacing you've set — every 30 seconds with the chart's defaults, as [Pace a placed service's status refresh](../operate-ome/configure-the-controller.md#pace-a-placed-services-status-refresh) describes — so with every default, a deleted copy re-places after about a minute to a minute and a half.
+- It lives in the controller's memory, not in the service's status. A manager restart or a leader change forgets the start, and the next pass that still observes the loss starts the window over. That only ever delays a re-race, never hastens one.
+
+### A winner that can't be read is held, not lost
+
+When a read of the winner fails — the cluster is disconnected or flipped `Ready: False`, the request timed out, its API server answered with an error — the winner's observation is unknown, and the controller holds placement without arming the window, for as long as the reads keep failing. The service doesn't move, whatever `winnerLostGrace` is set to.
+
+The asymmetry is deliberate. A failed read proves nothing about the copy, which may well still be serving behind the network fault, and re-placing on that evidence would put a second live copy of the service on another cluster. Only conclusive evidence re-opens the race: a read that reached the cluster and found the copy gone, or a registration removed on the control plane. [The member read retry](../operate-ome/configure-the-controller.md#retry-a-failed-member-read-within-a-placement-pass) can give a transient failure another read within the pass, and [the connection probes](../operate-ome/configure-the-controller.md#notice-a-lost-workload-cluster-sooner) decide how fast an unreachable cluster shows as `Ready: False` — neither makes a winner that stays unreadable re-place. To move the service off a cluster that's really gone, see [Troubleshooting](#the-service-never-moves-off-an-unreachable-winner).
+
+## Step 1: Set the window
+
+The chart leaves `ome.multicluster.config.placement.winnerLostGrace` empty, and an empty value means the controller's one-minute default. Set it as a positive duration such as `"30s"` or `"5m"`:
+
+- Raise it when a loss you expect to heal can outlast a minute — a pipeline that deletes and recreates the derived copies, or quota that Kueue takes back briefly during maintenance. The cost is recovery time when the loss is real: a winner that never comes back serves nothing for the whole window before the race re-opens.
+- Lower it when another candidate should take over fast, and a re-race — new pods, a possible model download on the new cluster — costs you less than the wait.
+
+This example holds a lost winner for 5 minutes:
+
+```yaml title="values.yaml"
+ome:
+  multicluster:
+    enabled: true
+    role: control-plane
+    config:
+      placement:
+        memberOperatorNamespace: ome
+        winnerLostGrace: "5m"
+```
+
+Every control plane also sets `placement.memberOperatorNamespace`, the namespace that OME runs in on the workload clusters: the chart refuses to render the control-plane role without it. Keep your other values in the same file: `helm upgrade` resets the values that aren't in it to the chart's defaults. Upgrade with the chart version that you already run, which `helm list -n ome` shows in its `CHART` column:
+
+```bash
+helm upgrade --install ome oci://ghcr.io/moirai-internal/charts/ome-resources \
+  --namespace ome --version 1.3.0 -f values.yaml
+```
+
+Helm reports that the release `ome` has been upgraded. The `multicluster` entry is in [the list that needs a restart](../operate-ome/configure-the-controller.md#tune-the-config-cache): the manager reads it once, when it starts, so the upgrade's restart applies the change, and a `kubectl` edit to the ConfigMap needs one. Wait for the rollout:
+
+```bash
+kubectl rollout status deployment ome-controller-manager -n ome
+```
+
+```output
+deployment "ome-controller-manager" successfully rolled out
+```
+
+Then check the rendered value:
+
+```bash
+kubectl get configmap inferenceservice-config -n ome -o jsonpath='{.data.multicluster}' | jq '.placement.winnerLostGrace'
+```
+
+```output
+"5m"
+```
+
+There's no off switch: an empty value is the one-minute default, not zero, and the manager refuses a zero or negative duration at startup, as [Troubleshooting](#the-manager-rollout-doesnt-finish) shows. The closest to re-placing at once is a tiny positive window, such as `"1s"` — and it still gates only conclusive losses, so it doesn't make an unreachable winner move.
+
+## Troubleshooting
+
+### The manager rollout doesn't finish
+
+With an unusable `winnerLostGrace`, the new controller pods exit when they start, and `kubectl rollout status` fails with `deployment "ome-controller-manager" exceeded its progress deadline`. Find the value in the controller's log:
+
+```bash
+kubectl logs -n ome -l control-plane=ome-controller-manager --tail=-1 | grep 'invalid multi-cluster configuration'
+```
+
+- A duration without a unit gives `invalid multi-cluster configuration: placement.winnerLostGrace: "5" is not a duration (use forms like "30s", "5m")`.
+- A zero or negative duration gives `invalid multi-cluster configuration: placement.winnerLostGrace: "0s" must be positive`.
+
+Fix the value in your values file, and run `helm upgrade` again.
+
+### The service never moves off an unreachable winner
+
+The winner's cluster is down, [`kubectl ome cluster status`](../../reference/kubectl-ome/cluster.md) shows its `Ready` as `False` with the reason `ConnectionFailed`, and the InferenceService stays put however long you wait. That's the held state that [A winner that can't be read is held, not lost](#a-winner-that-cant-be-read-is-held-not-lost) describes, working as designed.
+
+To re-place the service while the cluster is unreachable, delete the winner's WorkloadCluster. Removing the registration is conclusive — the cluster leaves the fleet — so it arms the window, and the race re-opens among the remaining candidates once the window elapses:
+
+```bash
+kubectl delete workloadcluster cluster-a
+```
+
+```output
+workloadcluster.ome.io "cluster-a" deleted
+```
+
+!!! warning "The copy on the unreachable cluster stays"
+    Deleting the registration also deletes the control plane's way to reach the cluster, so the derived copy there isn't removed. When the cluster comes back, that copy can serve again, beside the new winner's. Plan its cleanup before you delete the registration.
+
+## Next steps
+
+- [Multi-cluster overview](overview.md): the parts of multi-cluster serving, and the placement modes.
+- [Retry a failed member read within a placement pass](../operate-ome/configure-the-controller.md#retry-a-failed-member-read-within-a-placement-pass): re-read a member within the pass after a transient failure.
+- [Notice a lost workload cluster sooner](../operate-ome/configure-the-controller.md#notice-a-lost-workload-cluster-sooner): tune the probes that flip a WorkloadCluster's `Ready` and disconnect it.
+- [`kubectl ome placement`](../../reference/kubectl-ome/placement.md): where an InferenceService is placed, and the state of each candidate.
