@@ -60,6 +60,8 @@ data:
     endpoint: "https://huggingface.co"
     max_concurrent_downloads: 4
 
+    hf_download_progress_log_interval: "30s"
+
     source:
       storage_uri: "hf://meta-llama/Llama-3.2-1B-Instruct"
 
@@ -75,7 +77,7 @@ data:
         region: "us-chicago-1"
 ```
 
-`local_path` is the agent's working directory: this copy downloads the full snapshot there before it uploads. The agent has no built-in values for the `replica` transfer settings, which every run requires, or for the hub keys, which an `hf://` source requires — a run without them fails at startup. The values above are the ones the agent image bundles in its own config file; see [The `replica` transfer settings](#the-replica-transfer-settings). The `checksum` block is optional; see [Checksums on OCI targets](#checksums-on-oci-targets). Everything else keeps its default from [Configuration](#configuration).
+`local_path` is the agent's working directory: this copy downloads the full snapshot there before it uploads. The agent has no built-in values for the `replica` transfer settings, which every run requires, or for the hub keys, which an `hf://` source requires — a run without them fails at startup. The values above are the ones the agent image bundles in its own config file; see [The `replica` transfer settings](#the-replica-transfer-settings). `hf_download_progress_log_interval` is optional, but it too has no built-in value: set it and the agent logs a download progress line that often, which [Step 3](#step-3-wait-for-the-job-to-complete) watches; leave it unset and the download logs no progress at all. The `checksum` block is optional; see [Checksums on OCI targets](#checksums-on-oci-targets). Everything else keeps its default from [Configuration](#configuration).
 
 The token stays out of the ConfigMap. An environment variable named `OME_AGENT_` plus a key's path — uppercased, with dots turned into underscores — sets or overrides that key: `OME_AGENT_HF_TOKEN` sets `hf_token`, and `OME_AGENT_SOURCE_STORAGE_URI` overrides `source.storage_uri`. To override a key under `source.oci` or `target.oci`, such as `target.oci.obo_token`, also put the key in the config file; the variable then replaces its value.
 
@@ -160,6 +162,20 @@ job.batch/replicate-llama-3-2-1b condition met
 
 To watch progress instead, follow the log with `kubectl logs job/replicate-llama-3-2-1b -n ome -f`: the agent logs the model's total size, then each file's upload parts, and a successful run ends with a `Replication completed from HuggingFace to OCI Object Storage for model meta-llama/Llama-3.2-1B-Instruct` message.
 
+The download sits between the total size and the first upload, and reports on its own line. After `Starting HuggingFace/Xet snapshot download`, the agent logs a progress line every `hf_download_progress_log_interval` — the `30s` that [Step 1](#step-1-write-the-replication-config)'s config sets. Without the key, the download logs no progress at all, however long it runs:
+
+```output
+HuggingFace/Xet download progress: downloaded_bytes=1259853824 total_bytes=2471645608 rate_bytes_per_second=20964230.50 last_progress_age=1s completed_files=3
+```
+
+- `downloaded_bytes` — bytes downloaded so far.
+- `total_bytes` — the snapshot's size in bytes, or `unavailable` until the download reports it.
+- `rate_bytes_per_second` — the bytes added since the previous line, divided by the time since it. The first line measures from the download's start.
+- `last_progress_age` — how long ago `downloaded_bytes` or `completed_files` last grew, or `unavailable` until one of them first does.
+- `completed_files` — files downloaded completely.
+
+The line runs on a timer, not on the download's own reports, so a download that reports nothing still shows in the log, as `HuggingFace/Xet download progress: unavailable (no progress updates received); elapsed=1m30s`.
+
 Check the Job's count:
 
 ```bash
@@ -186,6 +202,7 @@ The top-level settings, with their defaults:
 | `enable_size_limit_check` | `true` | Enforce `download_size_limit_gb`. |
 | `hf_download_timeout` | `72h` | Overall timeout for a Hugging Face snapshot download. |
 | `hf_download_stale_progress_timeout` | `30m` | Fail a Hugging Face download that moves no bytes or files for this long. |
+| `hf_download_progress_log_interval` | unset | Log a Hugging Face download's progress this often, on the line [Step 3](#step-3-wait-for-the-job-to-complete) shows. Unset logs none. |
 | `target_artifact_reuse_allowed` | `false` | On OCI targets, skip the copy when the target already holds a complete artifact, and coordinate concurrent runs with an upload lock. See [Idempotent reruns](#idempotent-reruns-artifact-reuse-and-the-upload-lock). |
 | `artifact_upload_lock_owner_id` | unset | ID that lets retries of one replication adopt the upload lock a killed attempt left behind. |
 | `artifact_upload_lock_timeout` | `120h` | How long a run waits on another run's upload lock before treating it as stale. |
