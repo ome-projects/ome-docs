@@ -31,7 +31,7 @@ For example, `chat` has four replicas on `worker-a` and two on `worker-b`, whose
 
 `worker-b` gets three of every five requests with a third of the replicas. Without the factor, the weights would be 2 and 1.
 
-- A factor counts per replica, so a cluster's share still moves as it scales or as its replicas stop being ready.
+- A factor counts per replica, so a cluster's share still moves as it scales or as its replicas stop being ready. In [StaticWeights mode](tune-routing-capacity-polling.md#staticweights-mode) the factor multiplies the cluster's guaranteed replicas instead, so the share holds still while the cluster scales.
 - Only the ratios between factors matter: `worker-a: "2"` with `worker-b: "6"` gives the same weights as `worker-b: "3"` alone.
 - Factors change only the weights. OME ignores them when it places the InferenceService, in mode `Split` too: to change where replicas run, change `spec.placement`.
 - A capacity poll, a routing health probe or a drain can lower a cluster's weight, or hold it at 0, whatever its factor. And a poll in [Reported mode](tune-routing-capacity-polling.md#reported-mode) replaces the whole count: an accepted report is the cluster's capacity, and OME doesn't apply the factor to it. See [How OME sets the weights](../../concepts/rollouts-and-traffic/traffic-map.md#how-ome-sets-the-weights).
@@ -188,7 +188,7 @@ To go back to plain replica counts, remove `spec.routing.capacityFactors` from `
 ## Next steps
 
 - [Traffic map](../../concepts/rollouts-and-traffic/traffic-map.md): the inputs of a weight, and how to tell whether the table is current.
-- [Tune routing capacity polling](tune-routing-capacity-polling.md): cap a cluster's count at the capacity that it reports, or make the report the weight.
+- [Tune routing capacity polling](tune-routing-capacity-polling.md): cap a cluster's count at the capacity that it reports, make the report the weight, or pin the weight at the replicas the cluster is guaranteed.
 - [Configure routing health probes](routing-health-probes.md): take a cluster's traffic away when its endpoint fails.
 - [Drain a workload cluster](drain-a-workload-cluster.md): hold a cluster at weight 0 for maintenance.
 - [Publish a global endpoint](publish-a-global-endpoint.md): write the weights into your global gateway.
