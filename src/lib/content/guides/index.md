@@ -213,7 +213,7 @@ The OME scheduler and Alfred are alpha. Their configuration and behavior can cha
 
 ## Multi-cluster
 
-Multi-cluster placement and routing are alpha, still in development, and off by default. Fields and behavior can change between releases. Start with the overview and the setup guide. The other guides also need [routing turned on](../concepts/rollouts-and-traffic/traffic-map.md#turn-on-routing).
+Multi-cluster placement and routing are alpha, still in development, and off by default. Fields and behavior can change between releases. Start with the overview and the setup guide. The routing guides also need [routing turned on](../concepts/rollouts-and-traffic/traffic-map.md#turn-on-routing).
 
 <div class="grid cards" markdown>
 
@@ -244,6 +244,10 @@ Multi-cluster placement and routing are alpha, still in development, and off by 
 -   **[Tune routing capacity polling](multi-cluster/tune-routing-capacity-polling.md)**
 
     Cap a workload cluster's TrafficMap weight at the replicas that its endpoint reports it can serve, with an alpha poll set in the chart or for one InferenceService.
+
+-   **[Tune placement and cluster connections](multi-cluster/tune-placement-and-cluster-connections.md)**
+
+    Set how long a Single placement waits for a lost winning cluster to recover before OME re-places the InferenceService, and learn why a winner that merely can't be read never moves.
 
 </div>
 
