@@ -205,8 +205,8 @@ spec:
 
 The first step waits until you promote it. To promote a step, or to roll the canary back to its stable revision, see [Promote or roll back a canary](../../guides/roll-out-changes/promote-or-roll-back-a-canary.md). The router can run a canary of its own at the same time, under `groupOrdering: Concurrent`. The alpha `kubectl ome rollout promote` and `rollback` commands then refuse, since they act only on a rollout with one canary group. [Canary progression](../../reference/rollouts/canary-progression.md) describes the steps, and [Canary metric analysis](../../reference/rollouts/canary-analysis.md) describes their Prometheus checks.
 
-!!! warning "Requests follow capacity, not the traffic weight"
-    OME records each step's `traffic` weight in status, but its routes don't apply it. The new revision gets requests in proportion to its share of ready pods, which `capacity` sets.
+!!! note "Where the `traffic` weight routes requests"
+    On the [Gateway API HTTPRoutes](ingress.md#weighted-backends-during-a-rollout) OME creates, each step's `traffic` weight splits the requests: the routes carry one weighted backend per revision. A Kubernetes Ingress can't express backend weights, so there the new revision gets requests in proportion to its share of ready pods, which `capacity` sets.
 
 ## Change the engine-decoder wire protocol
 

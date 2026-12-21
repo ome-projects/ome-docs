@@ -6,8 +6,8 @@ since: v1.3
 
 A canary moves a new revision onto a share of a component's [Instances](../../concepts/omenative/instances.md) at a time, and waits at a gate after each step. The gate opens at once, after a timed pause, when you promote the step, or when Prometheus analysis passes. A rollback, from you or from a failed analysis, returns every Instance to the stable revision. You declare a canary in the `canary` block of a [rollout group](../../concepts/rollouts-and-traffic/rollout-groups.md) in an [InferenceService](../../concepts/serving/inference-services.md). To act on a running canary, see [Promote or roll back a canary](../../guides/roll-out-changes/promote-or-roll-back-a-canary.md).
 
-!!! warning "Capacity sets the canary's share of requests"
-    Requests reach every ready Instance of the component, whatever its revision, so the new revision's share of requests follows its share of ready Instances. OME records each step's `traffic` weight in status, but doesn't route by it. To limit the requests a new revision gets, limit its `capacity`. [Traffic weight in status](#traffic-split) has the details.
+!!! note "Where the `traffic` weight routes requests"
+    On the [Gateway API HTTPRoutes](../../concepts/rollouts-and-traffic/ingress.md#weighted-backends-during-a-rollout) OME creates, each step's `traffic` weight splits the requests: the routes carry one weighted backend per revision, so at `traffic: 10` the new revision gets about 10% of them. A Kubernetes Ingress can't express backend weights, so there — and wherever OME renders no route — requests reach every ready Instance of the component, and the new revision's share follows its share of ready Instances, which `capacity` sets. [Traffic weight in status](#traffic-split) has the details.
 
 A canary group's components must run on [OMENative](../../concepts/architecture/deployment-modes.md). Set `spec.deploymentMode: OMENative`, or `ome.io/deploymentMode: OMENative` in the component's `annotations`. A multi-node component needs this too, even though it runs on OMENative by default.
 
@@ -101,7 +101,7 @@ Each step's `capacity` applies to each component. Step 1 moves 2 of the 4 engine
 | --- | --- | --- |
 | `steps` | Required | The steps, in order. |
 | `steps[].capacity` | Required | How many of each component's Instances run the new revision: a percentage such as `"25%"`, or an integer. The last step's percentage must be `"100%"`. See [New-revision capacity](#new-revision-capacity). |
-| `steps[].traffic` | Required | The new revision's weight in status, from 0 to 100. It can't fall from one step to the next, must be 100 at the last step, and above 0 needs a `capacity` above zero. |
+| `steps[].traffic` | Required | The new revision's share of requests, from 0 to 100, recorded in status and applied on OME's HTTPRoutes: see [Traffic weight in status](#traffic-split). It can't fall from one step to the next, must be 100 at the last step, and above 0 needs a `capacity` above zero. |
 | `steps[].pause` | None | A `duration` makes a timed gate, and `pause: {}` a manual one. See [How a step advances](#how-a-step-advances). |
 | `steps[].analysis` | None | Prometheus checks that gate the step. See [Canary metric analysis](canary-analysis.md). |
 | `readyTimeout` | The operator's, `15m` with the chart | How long a step can wait for its new Instances, and the cutover past the last step for the Instances still rolling. Above zero. See [`readyTimeout`](#readytimeout). |
@@ -261,7 +261,9 @@ When a step's new Instances are ready, OME records the step's `traffic` as the n
 | `latestRevision` | `true` for the new revision. |
 | `pairingProtocol` | The revision's `spec.rollout.pairingProtocol`, when it has one. |
 
-`kubectl ome rollout status` shows the weight in TRAFFIC, as `target% -> observed%`, and `explain` shows the canary's revisions: see [`kubectl ome rollout`](../kubectl-ome/rollout.md#status-output-fields). At step 1 of the [example](#example), status records 10% for the new revision, but it has a quarter of the ready Instances and gets about a quarter of the requests.
+On the Gateway API HTTPRoutes OME creates, these entries are the routes' backends: one weighted backend per entry, the revision's Service at the entry's `percent`, as [Weighted backends during a rollout](../../concepts/rollouts-and-traffic/ingress.md#weighted-backends-during-a-rollout) describes. The recorded percentages and the weights the gateway applies are one value, so at step 1 of the [example](#example) the new revision runs a quarter of the ready Instances and gets about 10% of the requests. A Kubernetes Ingress can't express backend weights: there requests reach every ready Instance, and the new revision's share follows its quarter of them instead.
+
+`kubectl ome rollout status` shows the weight in TRAFFIC, as `target% -> observed%`, and `explain` shows the canary's revisions: see [`kubectl ome rollout`](../kubectl-ome/rollout.md#status-output-fields).
 
 ## `readyTimeout`
 
