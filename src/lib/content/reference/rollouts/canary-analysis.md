@@ -55,8 +55,8 @@ spec:
 - `request_errors_total` and `requests_total` stand for your runtime's error and request counters.
 - Step 2 has no gate, so the canary completes once the new revision is ready on all the engine's instances.
 
-!!! warning "The traffic weight doesn't route requests"
-    OME records the step's `traffic` weight in status but doesn't route by it. The new revision gets requests in proportion to its share of ready instances, which `capacity` sets: about a quarter at step 1, not 10%. See [Traffic split](canary-progression.md#traffic-split).
+!!! note "Where the `traffic` weight routes requests"
+    On the Gateway API HTTPRoutes OME creates, the step's `traffic` weight splits the requests: about 10% to the new revision at step 1. A Kubernetes Ingress can't express backend weights, so there the new revision's share follows its ready instances, which `capacity` sets — about a quarter at step 1. See [Traffic weight in status](canary-progression.md#traffic-split).
 
 ## Fields
 

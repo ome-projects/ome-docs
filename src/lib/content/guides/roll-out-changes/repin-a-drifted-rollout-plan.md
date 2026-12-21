@@ -33,8 +33,8 @@ Removing `spec.rollout` entirely is the exception: no run opens once it's gone, 
 
 The run keeps its ID, start time and target revisions. The canary keeps its step, or takes the last step if the new plan has fewer steps, and a canary that finished stays finished. When that step's traffic weight is higher than the weight OME recorded for the canary, the canary holds before the step until you [release it](#what-the-controller-does-next).
 
-!!! warning "Capacity sets the canary's share of requests"
-    A canary's share of requests follows its share of ready Instances, which each step's `capacity` sets. The step's `traffic` weight is only recorded in status. A repin moves the canary to the new step's capacity, even while it holds before the step.
+!!! note "Where the `traffic` weight routes requests"
+    On the [Gateway API HTTPRoutes](../../concepts/rollouts-and-traffic/ingress.md#weighted-backends-during-a-rollout) OME creates, the recorded `traffic` weight splits the requests; on a Kubernetes Ingress, which can't express backend weights, the canary's share follows its share of ready Instances, which each step's `capacity` sets. A repin moves the canary to the new step's capacity, even while it holds before the step.
 
 ## Step 1: Confirm the drift
 

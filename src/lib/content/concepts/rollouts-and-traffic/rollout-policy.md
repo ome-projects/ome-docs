@@ -108,8 +108,8 @@ rolloutpolicy.ome.io/canary-strict created
 
 A policy's query must suit every InferenceService that uses it. This one reads vLLM's time-to-first-token histogram, so it suits services on vLLM runtimes.
 
-!!! warning "Requests follow capacity, not the traffic weight"
-    OME records a step's `traffic` weight in status, but the new revision gets requests in proportion to its ready replicas, which the step's `capacity` sets. During step 1 of the next section's example, that's about half the requests, not 10%.
+!!! note "Where the `traffic` weight routes requests"
+    On the [Gateway API HTTPRoutes](ingress.md#weighted-backends-during-a-rollout) OME creates, a step's `traffic` weight splits the requests: during step 1 of the next section's example, the new revision gets about 10% of them, even on 1 of the 2 replicas. A Kubernetes Ingress can't express backend weights, so there the new revision's share follows its ready replicas, which the step's `capacity` sets — about half. See [Traffic weight in status](../../reference/rollouts/canary-progression.md#traffic-split).
 
 This policy holds a rolling update instead, with up to 25% extra replicas and no unavailable ones during the rollout:
 

@@ -6,7 +6,7 @@ since: v1.3
 
 A traffic policy decides which of an [InferenceService](../serving/inference-services.md)'s pods serves each request. Use it to keep a conversation on one pod, to prefer the least busy pods, or to let the client pick the pod. You declare it in `spec.traffic`. OME writes it into your gateway's backend policy, an Envoy Gateway BackendTrafficPolicy or an Istio DestinationRule, and reports the result in `status.traffic`.
 
-You set circuit breaking, retries and connection timeouts with [traffic annotations](../../reference/api/traffic-annotations.md), which OME writes into the same policy. A traffic policy doesn't split requests between revisions. During a canary, the new revision's share of requests follows its share of ready Instances, as [Canary progression](../../reference/rollouts/canary-progression.md#traffic-split) explains.
+You set circuit breaking, retries and connection timeouts with [traffic annotations](../../reference/api/traffic-annotations.md), which OME writes into the same policy. A traffic policy doesn't split requests between revisions: the split comes from the routes. During a canary, the [Gateway API HTTPRoutes](ingress.md#weighted-backends-during-a-rollout) OME creates carry the canary's recorded `traffic` weights as their backend weights; on a Kubernetes Ingress, which can't express backend weights, the new revision's share of requests follows its share of ready Instances. [Canary progression](../../reference/rollouts/canary-progression.md#traffic-split) explains the weights.
 
 ## Where the policy takes effect {#which-gateway-ome-writes-for}
 
