@@ -58,7 +58,7 @@ ome:
 | `defaultMaxReplicas.encoder` | `maxReplicas` of the [encoder](../../concepts/serving/inference-services.md#the-encoder) | `3` |
 | `defaultMaxReplicas.router` | `maxReplicas` of the router | `2` |
 
-Each value must be a whole number above 0. A key that you leave out keeps the chart's default. To remove a default, set its key to `null`: `router: null` removes the router's, and `replicas: null` removes them all.
+Each value must be a whole number above 0. A key that you leave out keeps the chart's default. To remove a default, set its key to `null`: `router: null` removes the router's, and `replicas: null` removes them all. The config's minimum is the only one OME has — none is built into the manager — so without `defaultMinReplicas`, a component whose `minReplicas` nothing sets [fails to reconcile](#minreplicas-is-not-set), unless its autoscaler class is `External` or `None`.
 
 New defaults apply to running components, except those with the alpha `External` autoscaler class. Raising `defaultMinReplicas` adds replicas to every component that takes it, so check that the cluster has capacity first. Lowering a `defaultMaxReplicas` removes replicas above the new maximum.
 
@@ -176,7 +176,7 @@ With the values from Step 1, the output is:
   "replicas": {"defaultMaxReplicas":{"decoder":4,"encoder":3,"engine":4,"router":2},"defaultMinReplicas":1},
 ```
 
-An empty result means that the config sets no defaults. OME ignores a key that it doesn't know, so check the spelling of each key. If the line is right but a component keeps its old range after a `kubectl` edit, restart the manager, as [Change ConfigMap settings](configure-the-controller.md#tune-the-config-cache) shows.
+An empty result means that the config sets no defaults: a bound that the InferenceService and the runtime leave unset then stays unset, and a component left with no `minReplicas` at all [fails to reconcile](#minreplicas-is-not-set). OME ignores a key that it doesn't know, so check the spelling of each key. If the line is right but a component keeps its old range after a `kubectl` edit, restart the manager, as [Change ConfigMap settings](configure-the-controller.md#tune-the-config-cache) shows.
 
 ### The manager doesn't start after you change a default
 
@@ -204,6 +204,17 @@ kubectl logs -n ome -l control-plane=ome-controller-manager --tail=-1 | \
 ```
 
 The error names the component, such as `raw engine`, and ends with both values, such as `3 > 2`. Set `minReplicas` on the component, or lower `defaultMinReplicas`.
+
+### Reconciles fail with `minReplicas is not set` {#minreplicas-is-not-set}
+
+With no `defaultMinReplicas` in the config — `replicas: null` removed it, or a hand-written `deploy` entry leaves it out — a component that sets `minReplicas` neither in the InferenceService nor in the runtime has no minimum anywhere, and OME refuses to write the HorizontalPodAutoscaler or KEDA ScaledObject that carries the bound. This hits a component with no `autoscaler` block too, because it gets the [default HorizontalPodAutoscaler](../../concepts/serving/component-autoscaling.md#which-setting-wins); only the `External` and `None` classes need no minimum. The component's pods still run — a fresh component starts with a single replica on either deployment mode — but on each attempt OME records a Warning `ComponentReconcileError` event on the InferenceService, skips the components after the failing one, and retries with backoff. The event carries the error, and so do the controller logs:
+
+```bash
+kubectl logs -n ome -l control-plane=ome-controller-manager --tail=-1 | \
+  grep 'minReplicas is not set'
+```
+
+The error ends with `minReplicas is not set and deploy.replicas.defaultMinReplicas is not set in inferenceservice-config`. Set `minReplicas` on the component or in the runtime, or put `defaultMinReplicas` back, as in [Step 1](#step-1-set-the-defaults) or [Set the defaults without Helm](#set-the-defaults-without-helm).
 
 ## Clean up
 
