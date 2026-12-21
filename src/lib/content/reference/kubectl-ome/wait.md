@@ -52,7 +52,7 @@ The CLI treats a status timestamp later than your machine's clock as invalid, so
 
 The migration, replica and held-revision predicates keep only the InferenceReplicas that claim the InferenceService: `spec.parentRef` names it, and the service is the replica's controller owner reference. OME writes both on every InferenceReplica it creates for a service, so those appear. A [standalone replica](../../concepts/serving/inference-services.md#referenced-replicas) — an InferenceReplica you create directly — claims no service, whatever its name.
 
-An InferenceService whose `spec.replicaRefs` fronts standalone replicas writes nothing on them, so they don't claim it, and it has no InferenceReplicas of its own. On such a service, these predicates can never match, even while the fronted pools serve. Every check reports the same reason, and the wait runs to `TimedOut`, exit `2`:
+An InferenceService whose `spec.replicaRefs` fronts standalone replicas never writes `spec.parentRef` or an owner reference on them. One that declares `spec.rollout` does write rollout-control fields on the pools — a pause, the canary's pacing and the pairing protocol, under the `ome.io/composed-fields` annotation — but neither field of a claim, so the pools don't claim it, and it has no InferenceReplicas of its own. On such a service, these predicates can never match, even while the fronted pools serve. Every check reports the same reason, and the wait runs to `TimedOut`, exit `2`:
 
 | Predicate | Each check reports |
 | --- | --- |
@@ -61,7 +61,7 @@ An InferenceService whose `spec.replicaRefs` fronts standalone replicas writes n
 | `replicas=current` | `InvalidReplicaScaleEvidence`: the component's scale target is the fronted pool replica, which doesn't claim the service. |
 | `held-revision=unheld` | `SourceInvalid`: a fronted pool replica fails the ownership check. [`instance release-held`](instance.md#release-held), where the flag values come from, [refuses a fronting service](guarded-actions.md#owned-replicas), so there's no result to wait on. |
 
-To wait on a fronting service, use `condition=Ready`, which reads the InferenceService itself. `rollout` reads the service too, but a fronting service can't set `spec.rollout`, so that wait reports `NotConfigured` and never matches.
+To wait on a fronting service, use `condition=Ready` or `rollout`, which read the InferenceService itself. A fronting service can declare `spec.rollout`: its groups name the referenced roles, OME runs the rollout over the fronted pools, and the service's own `status.rollout` carries the run, so `rollout=stable` matches when the run completes. A fronting service without rollout groups reports [`NotConfigured`](#rollout), which never matches.
 
 You can't wait on a replica instead: the argument names an InferenceService, which the first read GETs, so naming a standalone replica ends `NotFound`, exit `2`. To follow a pool replica's own counts, read the replica itself. `kubectl get inferencereplica` shows them as DESIRED, CURRENT and READY, and `-w` prints a row on every change:
 
