@@ -196,7 +196,7 @@ kubectl get events -n qwen3-native --field-selector reason=RepairWaitingOnWorklo
 
 ```output
 TYPE      MESSAGE
-Warning   OMENative component=engine instance=0 repair parked at Failed on pod qwen3-0-6b-engine-0-default-0 stuck (ImagePullBackOff): waiting for the configuration or image the pod needs; the kubelet retries in place, and the Instance resumes on its own once the pod starts
+Warning   OMENative component=engine instance=0 repair parked at Failed on pod qwen3-0-6b-engine-0-default-0 container ome-container stuck (ImagePullBackOff): waiting for the configuration or image the pod needs; the kubelet retries in place, and the Instance resumes on its own once the pod starts
 ```
 
 The fix ends the park. Push the missing tag, or create the key the pods name, and the kubelet starts the parked pods where they are. The restart resumes with the same pods at the same incarnation — no new `RestartTriggered` event — and completes like any other: once the pods are ready and have passed the component's minReadySeconds, the Instance is `Ready` again, with the `RestartCompleted` event. You don't [reset the Instance](../../guides/omenative/reset-failed-instances.md), and you don't need a new revision — though a reset or a new revision still replaces the pods.
