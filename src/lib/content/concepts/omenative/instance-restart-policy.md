@@ -149,7 +149,7 @@ The setting is cluster-wide, in the `lifecycle` entry of the `inferenceservice-c
 
 The old pods' logs go with them. When a pod failed, the Instance's [`lastFailure`](instances.md#when-an-instance-fails) keeps its container, reason, exit code and time, even after the Instance is `Ready` again.
 
-A restart has until the Instance readiness timeout to get its new pods serving: the component's `lifecycle.instanceReadyTimeout`, or `30m` with the ome-resources chart. When the time runs out, or a new pod stays stuck past the stuck-pod grace period, the Instance becomes `Failed`. OME keeps a `Failed` Instance and its pods for you to inspect until you [reset it](../../guides/omenative/reset-failed-instances.md) or a new revision reaches it.
+A restart has until the Instance readiness timeout to get its new pods serving: the component's `lifecycle.instanceReadyTimeout`, or `30m` with the ome-resources chart. When the time runs out, or a new pod stays stuck past the stuck-pod grace period, the Instance becomes `Failed`. OME keeps a `Failed` Instance and its pods for you to inspect until you [reset it](../../guides/omenative/reset-failed-instances.md) or a new revision reaches it — except when the restart failed on a cause the kubelet retries in place, which ends on its own once you fix what the pods wait for: see [Failures the kubelet retries in place](#failures-the-kubelet-retries-in-place).
 
 The new pods render from the ControllerRevision that stores the Instance's revision; only the component's current revision renders without one, straight from the InferenceService and its runtime. [Revision pruning](../../reference/api/labels-and-annotations.md#omenative-operations) never deletes a revision an Instance still runs or targets, but when something else has deleted that ControllerRevision, the rebuild creates nothing: a pod rendered from the current template under the missing revision's label would be routed, counted and drained as one revision while running another. One `RepairRevisionGone` warning event per attempt names the Instance and the gone revision, and the attempt runs to the readiness timeout above. From `Failed`, the rollout replaces the pods at the component's current revision, which needs no stored ControllerRevision.
 
@@ -179,6 +179,30 @@ The repair finishes on the revision it carries — and a rebuild that hasn't cre
 - The new revision is [held](../../guides/roll-out-changes/release-a-held-revision.md) after failing its attempts. A new revision that's only waiting out its [retry backoff](instances.md#what-ome-does-with-a-failed-instance) doesn't keep the set.
 - The update strategy's `partition`, or a [canary](../../reference/rollouts/canary-progression.md) step, holds the Instance on the revision it runs. The rollout takes it once the hold clears.
 
+### Failures the kubelet retries in place
+
+Four failure reasons name something only the pod template can supply — its image or its configuration — and the kubelet keeps retrying them on the pod it already has:
+
+- `ImagePullBackOff` and `ErrImagePull`: the image can't be pulled, such as a tag that isn't in the registry.
+- `InvalidImageName`: the image reference doesn't parse, so there's nothing to pull.
+- `CreateContainerConfigError`: the container's configuration can't be put together, such as a ConfigMap key or Secret the pod names that doesn't exist.
+
+When a restart parks `Failed` on one of these reasons, OME never rebuilds its pods: a fresh pod set would stop on the same cause identically, so the retry schedule that re-arms other failed repairs — the operator's `lifecycle.updateRetry` setting — owes this park no attempt, however many it allows. The pods stay where the kubelet retries them, the Instance keeps the restart, and OME appends `waiting for the configuration or image the pod needs; the kubelet retries in place` to the failure's message in the Instance's [`lastFailure`](instances.md#when-an-instance-fails). One `RepairWaitingOnWorkload` warning event per parked attempt says what the park waits for:
+
+```bash
+kubectl get events -n qwen3-native --field-selector reason=RepairWaitingOnWorkload \
+  -o custom-columns=TYPE:.type,MESSAGE:.message
+```
+
+```output
+TYPE      MESSAGE
+Warning   OMENative component=engine instance=0 repair parked at Failed on pod qwen3-0-6b-engine-0-default-0 stuck (ImagePullBackOff): waiting for the configuration or image the pod needs; the kubelet retries in place, and the Instance resumes on its own once the pod starts
+```
+
+The fix ends the park. Push the missing tag, or create the key the pods name, and the kubelet starts the parked pods where they are. The restart resumes with the same pods at the same incarnation — no new `RestartTriggered` event — and completes like any other: once the pods are ready and have passed the component's minReadySeconds, the Instance is `Ready` again, with the `RestartCompleted` event. You don't [reset the Instance](../../guides/omenative/reset-failed-instances.md), and you don't need a new revision — though a reset or a new revision still replaces the pods.
+
+This park holds a pod the kubelet can retry. A repair whose rebuild create the API server refused parks with no pod at all — the create made none — and isn't held this way: the repair retries the create on its own schedule, as [Rejected pod writes](instances.md#rejected-pod-writes) describes.
+
 ## Observe a restart
 
 OME records a restart's events on the InferenceService:
@@ -190,6 +214,7 @@ OME records a restart's events on the InferenceService:
 | `RestartCompleted` | Normal | The Instance is `Ready` again. |
 | `RepairHeld` | Warning | A crash-loop repair that takes a serving Instance offline waits for `maxUnavailable`. |
 | `RepairRevisionGone` | Warning | A rebuild's revision has no ControllerRevision left, so OME creates no pods while the attempt runs to its deadline. Once per attempt. |
+| `RepairWaitingOnWorkload` | Warning | The restart parked `Failed` on a cause the kubelet retries in place, so OME never rebuilds it, and the Instance resumes on its own once the cause is fixed: see [Failures the kubelet retries in place](#failures-the-kubelet-retries-in-place). Once per parked attempt. |
 | `FoundOrphan` | Warning | A pod without the `ome.io/instance-incarnation` label holds up the restart until the pod is gone. |
 | `InstanceFailed` | Warning | The restart ran out of time, or a new pod stayed stuck, and the Instance is `Failed`. |
 
