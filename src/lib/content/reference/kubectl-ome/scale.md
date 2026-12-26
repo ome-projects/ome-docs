@@ -51,7 +51,7 @@ kubectl ome scale llama-fronted -n llama-demo --component engine --replicas 4 --
 error: action refused: active runtime is unavailable, inconsistent or unbound
 ```
 
-Set a standalone replica's count directly instead. Its `spec.replicas` stays with you — a fronting service writes nothing on the replica — and its `/scale` subresource takes the change:
+Set a standalone replica's count directly instead. Its `spec.replicas` stays with you — a fronting service never writes the count, though while it declares a `spec.rollout` it holds the replica's pause and pacing fields, as [Guarded actions](guarded-actions.md#owned-replicas) describes — and its `/scale` subresource takes the change:
 
 ```bash
 kubectl scale inferencereplica llama-pool -n llama-demo --replicas 4
@@ -61,7 +61,7 @@ kubectl scale inferencereplica llama-pool -n llama-demo --replicas 4
 inferencereplica.ome.io/llama-pool scaled
 ```
 
-Unlike a request through this command, the count isn't transient: OME doesn't write a standalone replica's `spec.replicas`, so it holds until you change it again, or until an `External` autoscaler you point at the subresource does. OME creates no scaler for a standalone replica, and the webhook rejects the `HPA` and `KEDA` autoscaler classes on one.
+Unlike a request through this command, the count isn't transient: OME doesn't write a standalone replica's `spec.replicas`, so it holds until you change it again, or until an `External` autoscaler you point at the subresource does. That stays true during a fronting service's rollout: the rollout-control fields the service holds cover the pause, the pacing and the pairing protocol, never `spec.replicas`. OME creates no scaler for a standalone replica, and the webhook rejects the `HPA` and `KEDA` autoscaler classes on one.
 
 ### Services with an encoder {#services-with-an-encoder}
 
