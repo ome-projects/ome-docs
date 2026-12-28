@@ -213,6 +213,7 @@ The manager reads these settings only when it starts, so a `kubectl` edit to one
 - `maxConcurrency` and `cacheTTL` in the `canaryAnalysis` entry;
 - `maxPinnedPlanBytes` in the `rollout` entry;
 - `preflight` in the `autoscalerPolicy` entry;
+- `inheritMaxDepth` in the `servingRuntime` entry — the [runtime inheritance](../../concepts/runtimes/runtime-inheritance.md#chain-limits) chain limit;
 - `defaultRatioTolerancePercent` in the `coordination` entry — in the admission webhook only.
 
 The last item is one field with two readers. It fills `maintainRatio.tolerance` for a [rollout group](../../concepts/rollouts-and-traffic/rollout-groups.md) that omits its own, and the controllers that pace a roll read it through the config cache on every pass, so a `kubectl` edit re-paces a running roll within the TTL. The admission webhook reads it once, when the manager starts, and judges the [`RatioDrainInfeasible`](../../concepts/rollouts-and-traffic/rollout-groups.md#what-admission-rejects) check of every new create or update against that copy — and every replica serves the webhooks, each with the value from its own start. So after an edit, admission keeps judging InferenceServices by the old default until the pods restart, even while running rolls already pace by the new one.

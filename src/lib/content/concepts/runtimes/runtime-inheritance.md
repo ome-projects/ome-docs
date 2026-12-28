@@ -231,7 +231,24 @@ What happens to an InferenceService built on the changed runtime depends on its 
 
 ## Chain limits
 
-A parent can inherit from another runtime in turn. A chain holds at most five runtimes, the runtime and four ancestors, and a name can appear in it only once. Names alone count, so a ServingRuntime can't inherit from a ClusterServingRuntime with its own name.
+A parent can inherit from another runtime in turn. A name can appear in a chain only once, and names alone count, so a ServingRuntime can't inherit from a ClusterServingRuntime with its own name.
+
+How long a chain may grow is a setting of the controller manager: `inheritMaxDepth` in the `servingRuntime` entry of the `inferenceservice-config` ConfigMap, which the chart writes from `ome.controller.servingRuntime`. It counts the runtime itself, and the chart sets `5`, so by default a chain holds at most five runtimes, the runtime and four ancestors. With the value `0`, or the entry absent, chains can be any length, and the manager's startup log says `Runtime inheritance allows chains of any length when servingRuntime.inheritMaxDepth is zero or absent`. A negative value stops the manager at startup, with `Failed to load runtime inheritance settings`.
+
+To change the limit, set the value and upgrade, as [Change ConfigMap settings](../../guides/operate-ome/configure-the-controller.md#tune-the-config-cache) describes:
+
+```yaml title="values.yaml"
+ome:
+  controller:
+    servingRuntime:
+      inheritMaxDepth: 6
+```
+
+The manager reads the entry only when it starts: the upgrade's restart applies the change, and a `kubectl` edit to the ConfigMap needs one. Every manager replica serves the admission webhooks with the value from its own start.
+
+Lowering the limit doesn't remove the runtimes already in the catalog: the webhook checks a chain only when you create or update a runtime. After the restart, the manager resolves every runtime's chain against the new limit, so a runtime whose chain is now too long turns `InheritanceReady: False` with the reason `MaxDepthExceeded`, and [When a chain breaks](#chain-health-in-status) applies: what runs on the runtime keeps serving, OME doesn't [choose the runtime itself](#when-the-merged-spec-applies), and the webhook rejects InferenceServices that name it — and updates to the runtime — until the chain fits.
+
+The limit is the controller's. The [`kubectl ome runtime`](../../reference/kubectl-ome/runtime.md) commands draw and check chains with their own fixed limit of five runtimes, whatever the entry sets.
 
 `ome.io/inherit-from` holds only the parent's name. OME looks up the parents in a runtime's chain like this:
 
@@ -248,7 +265,7 @@ When you create or update a runtime, the admission webhook checks that its chain
 | --- | --- | --- |
 | A parent doesn't exist, as when you apply `runtime.yaml` before `profile.yaml` | `inherit-from parent "sglang-profile" not found (chain so far: [sglang-llama-3-2-3b])` | `ParentNotFound` |
 | The chain loops, as when a runtime names itself, or a ServingRuntime names a ClusterServingRuntime with its own name | `inheritance cycle detected: [sglang-llama-3-2-3b sglang-llama-3-2-3b]` | `InheritanceCycle` |
-| The chain holds more than five runtimes | Begins `inheritance chain exceeds max depth 5` | `MaxDepthExceeded` |
+| The chain holds more runtimes than the [limit](#chain-limits), 5 with the chart | Begins `inheritance chain exceeds max depth 5`, with the configured limit | `MaxDepthExceeded` |
 | A profile doesn't set `disabled: true` | `runtimes carrying ome.io/runtime-profile="true" must also set spec.disabled: true` | None |
 
 Chains in these messages start at the runtime you wrote.
