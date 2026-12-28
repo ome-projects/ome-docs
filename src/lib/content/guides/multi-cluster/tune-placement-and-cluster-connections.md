@@ -4,7 +4,7 @@ description: Set how long a Single placement waits for a lost winning cluster to
 status: preview
 ---
 
-An [InferenceService](../../concepts/serving/inference-services.md) placed with `spec.placement.mode: Single` runs on one workload cluster: the winner of an admission race among the candidates, which keeps the service for as long as it holds it. This guide tunes what happens when the winner loses the service — the grace window `placement.winnerLostGrace`, which OME holds before it re-places the service, one minute by default — and explains why a winner that merely can't be read is never re-placed. The window is one of the settings in the `multicluster` entry of the `inferenceservice-config` ConfigMap; [Configure the controller](../operate-ome/configure-the-controller.md) covers its siblings: [the member read retry](../operate-ome/configure-the-controller.md#retry-a-failed-member-read-within-a-placement-pass), [the status pacing](../operate-ome/configure-the-controller.md#pace-a-placed-services-status-refresh) and [the probes that notice a lost cluster](../operate-ome/configure-the-controller.md#notice-a-lost-workload-cluster-sooner).
+An [InferenceService](../../concepts/serving/inference-services.md) placed with `spec.placement.mode: Single` runs on one workload cluster: the winner of an admission race among the candidates, which keeps the service for as long as it holds it. This guide tunes what happens when the winner loses the service — the grace window `placement.winnerLostGrace`, which OME holds before it re-places the service, one minute by default — and explains why a winner that merely can't be read is never re-placed. It also tunes [the backoff that re-probes a disconnected workload cluster](#pace-the-re-probes-of-a-down-cluster), which decides how long a cluster that comes back waits before the control plane reconnects it. The window and the backoff are settings in the `multicluster` entry of the `inferenceservice-config` ConfigMap; [Configure the controller](../operate-ome/configure-the-controller.md) covers their siblings: [the member read retry](../operate-ome/configure-the-controller.md#retry-a-failed-member-read-within-a-placement-pass), [the status pacing](../operate-ome/configure-the-controller.md#pace-a-placed-services-status-refresh) and [the probes that notice a lost cluster](../operate-ome/configure-the-controller.md#notice-a-lost-workload-cluster-sooner).
 
 Multi-cluster placement is alpha, still in development, and off by default. Its settings can change between releases. You turn it on with the `ome-resources` chart's values `ome.multicluster.enabled` and `ome.multicluster.role`, as [Set up multi-cluster serving](set-up-multi-cluster.md) shows.
 
@@ -100,11 +100,67 @@ kubectl get configmap inferenceservice-config -n ome -o jsonpath='{.data.multicl
 
 There's no off switch: an empty value is the one-minute default, not zero, and the manager refuses a zero or negative duration at startup, as [Troubleshooting](#the-manager-rollout-doesnt-finish) shows. The closest to re-placing at once is a tiny positive window, such as `"1s"` — and it still gates only conclusive losses, so it doesn't make an unreachable winner move.
 
+## Pace the re-probes of a down cluster
+
+[The connection probes](../operate-ome/configure-the-controller.md#notice-a-lost-workload-cluster-sooner) decide when a cluster is lost: once its grace is spent, a failed probe flips the WorkloadCluster's `Ready` to `False` with reason `ConnectionFailed` and drops the connection. While a cluster is `ConnectionFailed` — flipped after its grace, or down from its first probe — the health interval no longer paces the probes. Each failed probe schedules the next on a backoff that starts at 5 seconds and doubles — 5, 10, 20, 40, 80, 160 seconds — up to a cap, `workloadCluster.reconnectRetryMax`, 320 seconds (5 minutes 20) unless you set it. The early re-probes come faster than the one-minute default health interval, so a short outage reconnects quickly; after about five minutes down, the re-probes settle at one every 320 seconds. Only reachability backs off: the configuration reasons, such as `SecretNotFound` and `BadKubeConfig`, keep the health-interval cadence, since re-probing can't fix them.
+
+Nothing tells the control plane that the cluster has recovered — the next probe discovers it, whenever the pending wait elapses. A cluster that comes back after a long outage therefore sits unnoticed for up to `reconnectRetryMax`, more than five minutes with the default, before the probe that reconnects it. The probe that succeeds flips `Ready` back to `True` with reason `Reachable`, rebuilds the cluster's client and resets the backoff, and the probes return to the health interval. A probe that succeeds while the client can't be rebuilt counts as a failed attempt and stays on the backoff — with the member cache on, that includes a cache that can't finish its first sync within the establish timeout below.
+
+!!! tip "Force a probe now"
+    A change to the WorkloadCluster, or to the kubeconfig Secret it names, re-probes at once. To reconnect a recovered cluster without waiting out the backoff, touch its registration:
+
+    ```bash
+    kubectl annotate workloadcluster cluster-a reprobe="$(date +%s)" --overwrite
+    ```
+
+    ```output
+    workloadcluster.ome.io/cluster-a annotated
+    ```
+
+Three settings in the `workloadCluster` block of the `multicluster` entry, under `ome.multicluster.config.workloadCluster` in the chart's values, tune this path. The 5-second first step and the doubling are fixed, so the cap is the only part of the re-probe schedule you set:
+
+| Setting | Chart default | What it does |
+| --- | --- | --- |
+| `reconnectRetryMax` | `""` | Caps the wait between re-probes of a `ConnectionFailed` cluster. Empty falls back to 320 seconds. It also caps the wait between the status funnel's attempts to re-open a member watch that broke. |
+| `establishInitial` | `""` | Bounds one attempt to open a cross-cluster watch: an attempt that doesn't finish in time is abandoned and retried. Empty falls back to 1 minute. The same budget bounds the member cache's first sync when a cluster connects. |
+| `establishMax` | `""` | Caps the watch-establish timeout, which doubles with each consecutive failure — 1, 2, 4, 8, then 10 minutes with the defaults. Empty falls back to 10 minutes. |
+
+The establish pair has work to do only when `workloadCluster.cacheEnabled` is `true`: the member cache and the watch funnels exist only then. With the chart's default `cacheEnabled: false`, reads stay live and there are no cross-cluster watches to establish, so `reconnectRetryMax` is the setting that bounds how long a recovered cluster waits. This example bounds that wait to a minute:
+
+```yaml title="values.yaml"
+ome:
+  multicluster:
+    enabled: true
+    role: control-plane
+    config:
+      placement:
+        memberOperatorNamespace: ome
+      workloadCluster:
+        reconnectRetryMax: "60s"
+```
+
+With the cap at a minute, a down cluster is re-probed after 5, 10, 20 and 40 seconds, then every minute, and a recovered one reconnects within a minute of coming back. Raise the cap instead when registrations stay down for long stretches by design — a cluster parked for maintenance — and you'd rather probe them rarely; the cost is a longer worst-case wait before a recovered cluster serves again.
+
+!!! warning "A probe of a down cluster can hang"
+    A re-probe is one `/version` request, but against an address that drops packets rather than refusing them, it hangs until its timeout — `workloadCluster.perCallTimeout`, or the health interval when that's empty — and the controller works through its probes one at a time. A tight cap while several clusters are down keeps that one worker busy and delays every cluster's probes, so lower the cap to tens of seconds, not to seconds.
+
+Upgrade with your values file and wait for the rollout, as [Step 1](#step-1-set-the-window) shows — the `multicluster` entry is read once, at startup, so the change needs the manager restart. Then check the rendered value:
+
+```bash
+kubectl get configmap inferenceservice-config -n ome -o jsonpath='{.data.multicluster}' | jq '.workloadCluster.reconnectRetryMax'
+```
+
+```output
+"60s"
+```
+
+There's no off switch here either: an empty value means the built-in default, and the manager refuses a stated value that isn't a positive duration at startup, with `invalid multi-cluster configuration: workloadCluster.reconnectRetryMax: "0s" must be positive` — see [Troubleshooting](#the-manager-rollout-doesnt-finish). And none of this moves the service: however fast the re-probes come, [a winner that can't be read is held, not lost](#a-winner-that-cant-be-read-is-held-not-lost).
+
 ## Troubleshooting
 
 ### The manager rollout doesn't finish
 
-With an unusable `winnerLostGrace`, the new controller pods exit when they start, and `kubectl rollout status` fails with `deployment "ome-controller-manager" exceeded its progress deadline`. Find the value in the controller's log:
+With an unusable duration anywhere in the block — `winnerLostGrace`, `reconnectRetryMax` or any of their siblings — the new controller pods exit when they start, and `kubectl rollout status` fails with `deployment "ome-controller-manager" exceeded its progress deadline`. Find the value in the controller's log, where the message names the key and the rule:
 
 ```bash
 kubectl logs -n ome -l control-plane=ome-controller-manager --tail=-1 | grep 'invalid multi-cluster configuration'
