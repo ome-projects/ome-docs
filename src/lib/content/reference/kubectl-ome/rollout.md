@@ -78,8 +78,8 @@ A component row appears only when a component has a value for it:
 | READY | The newest revision whose pods are Ready. |
 | PREVIOUS | The revision that rolled out before ROLLED-OUT. |
 
-!!! warning "The traffic weight doesn't route requests"
-    OME records a canary step's traffic weight in the InferenceService's status, but doesn't apply it to routing in this release. The new revision gets requests in proportion to its share of ready instances, which the step's `capacity` sets. [Canary progression](../rollouts/canary-progression.md#traffic-split) has the details.
+!!! note "Where the traffic weight routes requests"
+    On the Gateway API HTTPRoutes OME creates, a canary step's traffic weight splits the requests: the routes carry one weighted backend per revision in `status.components.<component>.traffic`. A Kubernetes Ingress can't express backend weights, so there the new revision gets requests in proportion to its share of ready instances, which the step's `capacity` sets. [Canary progression](../rollouts/canary-progression.md#traffic-split) has the details.
 
 In a canary group, ROLLED-OUT, READY and PREVIOUS don't change, even after the canary finishes. They keep the revisions from before the component joined the group, or stay empty if it started in one. The canary's own revisions show in [`explain`](#explain), as `stable=` and `target=`.
 

@@ -27,8 +27,8 @@ Each step moves `capacity`, a share of the component's Instances, to the new rev
 
 While the canary waits at a gate, its phase is `Paused`, or `Promoting` at the last step. An analysis gate can also roll the canary back on its own when too many checks fail.
 
-!!! warning "Capacity sets the new revision's share of requests"
-    The step's `traffic` weight is only recorded in status. Requests go to the ready Instances of both revisions, so `capacity` sets the new revision's share.
+!!! note "Where the `traffic` weight routes requests"
+    On the [Gateway API HTTPRoutes](../../concepts/rollouts-and-traffic/ingress.md#weighted-backends-during-a-rollout) OME creates, the step's `traffic` weight splits the requests between the two revisions' Services. A Kubernetes Ingress can't express backend weights, so there requests go to the ready Instances of both revisions and `capacity` sets the new revision's share.
 
 The engine of `chat` rolls out in two steps:
 
@@ -161,7 +161,7 @@ follow-up       kubectl ome rollout status chat -n prod --context=pro...
 hint            Use -o json or -o yaml for full values.
 ```
 
-`revision-hash` shows the rejected canary revision. OME records a 0% weight for it at once, but its Instances keep getting requests until OME replaces them with Instances on the stable revision. In a group of several components, each component goes back to its own stable revision. PHASE shows `RollingBack` until only stable Instances remain, then `RolledBack`.
+`revision-hash` shows the rejected canary revision. OME records a 0% weight for it at once, so OME's HTTPRoutes stop sending it requests; on a Kubernetes Ingress, its Instances keep getting requests until OME replaces them with Instances on the stable revision. In a group of several components, each component goes back to its own stable revision. PHASE shows `RollingBack` until only stable Instances remain, then `RolledBack`.
 
 A rollback holds the rejected revision. The spec still asks for it, and `explain` shows it in REVISIONS as `rejected=`. The component stays on its stable revision until a change to the spec produces a revision other than the rejected and stable ones.
 

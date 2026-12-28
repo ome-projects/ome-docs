@@ -94,8 +94,8 @@ The rows after the summary list what the status holds:
 | WEIGHT | One row for each revision in a component's `status.components.<component>.traffic`, as `role:hash=weight%`, where the hash is the end of the revision's name, `<name>-<component>-rev-<hash>`. |
 | ISSUE | One row for each issue, with its code in VALUE and its component in COMP, or `-` for the whole service. |
 
-!!! warning "The traffic weight doesn't route requests"
-    A canary step sets a traffic weight for the new revision, which OME records in the InferenceService's status. In this release, OME doesn't apply the weight to routing. The Services that OME creates for a component select its ready instances of every revision, so the new revision gets requests in proportion to its share of those instances, which the step's `capacity` sets. [Canary progression](../rollouts/canary-progression.md#traffic-split) has the details.
+!!! note "Where the traffic weight routes requests"
+    A canary step sets a traffic weight for the new revision, which OME records in `status.components.<component>.traffic` — the WEIGHT rows. On the Gateway API HTTPRoutes OME creates, those entries are the routes' weighted backends, so the gateway splits requests by them. A Kubernetes Ingress can't express backend weights: there the Services that OME creates for a component select its ready instances of every revision, and the new revision gets requests in proportion to its share of those instances, which the step's `capacity` sets. [Canary progression](../rollouts/canary-progression.md#traffic-split) has the details.
 
 The role in a WEIGHT row says which revision the weight is for. In the component a CANARY row names, `canary` is the new revision and `stable` the one it replaces, and once the canary has passed its last step, the new revision is `stable`. In other components, `stable` is the revision that finished rolling out, from `latestRolledoutRevision`, or the only revision when that's unset and the revision is marked latest. Any other revision is `other`.
 
