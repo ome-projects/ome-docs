@@ -4,7 +4,7 @@ description: Set how long a Single placement waits for a lost winning cluster to
 status: preview
 ---
 
-An [InferenceService](../../concepts/serving/inference-services.md) placed with `spec.placement.mode: Single` runs on one workload cluster: the winner of an admission race among the candidates, which keeps the service for as long as it holds it. This guide tunes what happens when the winner loses the service — the grace window `placement.winnerLostGrace`, which OME holds before it re-places the service, one minute by default — and explains why a winner that merely can't be read is never re-placed. It also tunes [the backoff that re-probes a disconnected workload cluster](#pace-the-re-probes-of-a-down-cluster), which decides how long a cluster that comes back waits before the control plane reconnects it. The window and the backoff are settings in the `multicluster` entry of the `inferenceservice-config` ConfigMap; [Configure the controller](../operate-ome/configure-the-controller.md) covers their siblings: [the member read retry](../operate-ome/configure-the-controller.md#retry-a-failed-member-read-within-a-placement-pass), [the status pacing](../operate-ome/configure-the-controller.md#pace-a-placed-services-status-refresh) and [the probes that notice a lost cluster](../operate-ome/configure-the-controller.md#notice-a-lost-workload-cluster-sooner).
+An [InferenceService](../../concepts/serving/inference-services.md) placed with `spec.placement.mode: Single` runs on one workload cluster: the winner of an admission race among the candidates, which keeps the service for as long as it holds it. This guide tunes what happens when the winner loses the service — the grace window `placement.winnerLostGrace`, which OME holds before it re-places the service, one minute by default — and explains why a winner that merely can't be read is never re-placed. It also tunes [the backoff that re-probes a disconnected workload cluster](#pace-the-re-probes-of-a-down-cluster), which decides how long a cluster that comes back waits before the control plane reconnects it, and [the rate limit and per-request timeout on the control plane's requests to each workload cluster](#rate-limit-the-requests-to-a-workload-cluster). The window, the backoff and the limits are settings in the `multicluster` entry of the `inferenceservice-config` ConfigMap; [Configure the controller](../operate-ome/configure-the-controller.md) covers their siblings: [the member read retry](../operate-ome/configure-the-controller.md#retry-a-failed-member-read-within-a-placement-pass), [the status pacing](../operate-ome/configure-the-controller.md#pace-a-placed-services-status-refresh) and [the probes that notice a lost cluster](../operate-ome/configure-the-controller.md#notice-a-lost-workload-cluster-sooner).
 
 Multi-cluster placement is alpha, still in development, and off by default. Its settings can change between releases. You turn it on with the `ome-resources` chart's values `ome.multicluster.enabled` and `ome.multicluster.role`, as [Set up multi-cluster serving](set-up-multi-cluster.md) shows.
 
@@ -142,7 +142,7 @@ ome:
 With the cap at a minute, a down cluster is re-probed after 5, 10, 20 and 40 seconds, then every minute, and a recovered one reconnects within a minute of coming back. Raise the cap instead when registrations stay down for long stretches by design — a cluster parked for maintenance — and you'd rather probe them rarely; the cost is a longer worst-case wait before a recovered cluster serves again.
 
 !!! warning "A probe of a down cluster can hang"
-    A re-probe is one `/version` request, but against an address that drops packets rather than refusing them, it hangs until its timeout — `workloadCluster.perCallTimeout`, or the health interval when that's empty — and the controller works through its probes one at a time. A tight cap while several clusters are down keeps that one worker busy and delays every cluster's probes, so lower the cap to tens of seconds, not to seconds.
+    A re-probe is one `/version` request, but against an address that drops packets rather than refusing them, it hangs until its timeout — [`workloadCluster.perCallTimeout`](#rate-limit-the-requests-to-a-workload-cluster), or the health interval when that's empty — and the controller works through its probes one at a time. A tight cap while several clusters are down keeps that one worker busy and delays every cluster's probes, so lower the cap to tens of seconds, not to seconds.
 
 Upgrade with your values file and wait for the rollout, as [Step 1](#step-1-set-the-window) shows — the `multicluster` entry is read once, at startup, so the change needs the manager restart. Then check the rendered value:
 
@@ -155,6 +155,57 @@ kubectl get configmap inferenceservice-config -n ome -o jsonpath='{.data.multicl
 ```
 
 There's no off switch here either: an empty value means the built-in default, and the manager refuses a stated value that isn't a positive duration at startup, with `invalid multi-cluster configuration: workloadCluster.reconnectRetryMax: "0s" must be positive` — see [Troubleshooting](#the-manager-rollout-doesnt-finish). And none of this moves the service: however fast the re-probes come, [a winner that can't be read is held, not lost](#a-winner-that-cant-be-read-is-held-not-lost).
+
+## Rate-limit the requests to a workload cluster
+
+Placing a service writes its derived copy through a client that the control plane builds for each workload cluster from the registration's kubeconfig, and the status reads and the removals on the losers go through the same client: every request to `cluster-a`, for every service, through `cluster-a`'s one client. Three more settings in the `workloadCluster` block tune those clients:
+
+| Setting | Chart default | What it does |
+| --- | --- | --- |
+| `clientQPS` | `0` | The steady request rate to the cluster's API server, in requests a second. A number, not a quoted string. Zero — or any value that isn't positive — keeps client-go's default of 5. |
+| `clientBurst` | `0` | How many requests can go at once before the `clientQPS` rate applies. Zero keeps client-go's default of 10. |
+| `perCallTimeout` | `""` | Bounds one request to the cluster, at the client, under whatever deadline the request already carries. Empty sets no client-level timeout. |
+
+The limits are per cluster, and they protect the members: each cluster's client has its own budget, so a fleet of ten clusters can take ten times the rate, but every service placed on one cluster draws from that cluster's bucket. The client-go defaults are low for a control plane that fans out — when many services place or refresh status at once, their passes queue behind one cluster's 5-a-second budget while the member's API server sits idle. Raise the pair together; you can also set one alone, and the other keeps its default.
+
+Don't confuse them with the manager's local limits: the `--kube-api-qps` and `--kube-api-burst` flags cap the manager's clients for its own cluster's API server, as [Tune reconcile throughput](../operate-ome/configure-the-controller.md#tune-reconcile-throughput) describes, and raising one pair does nothing for the other. A throttled request shows in the manager's log either way, in the `Waited before sending request` lines that [Tell whether the manager is throttled](../operate-ome/configure-the-controller.md#tell-whether-the-manager-is-throttled) greps for: each line carries the request's URL, so a workload cluster's address in it points at these limits, and the local API server's address points at the flags.
+
+`perCallTimeout` is the backstop under every deadline. Placement's reads, applies and deletes each carry their own per-cluster deadline — `placement.fanoutTimeout`, 10 seconds when it's empty, which [Retry a failed member read within a placement pass](../operate-ome/configure-the-controller.md#retry-a-failed-member-read-within-a-placement-pass) covers — and the client-level timeout caps a single request underneath, so the tighter of the two wins. It's also the budget for one reachability probe: only while it's empty does the health interval bound a probe instead, as [the warning above](#pace-the-re-probes-of-a-down-cluster) says. Empty leaves the callers' deadlines as the only bound.
+
+With the member cache on (`workloadCluster.cacheEnabled: true`), the cache's informers inherit the limits: `clientQPS` and `clientBurst` pace their lists and watches like any other request. `perCallTimeout` they take apart rather than inherit — a client-level timeout would expire a healthy long-lived watch over and over — so the cache drops it from its own client, keeps it as the deadline on each of its lists, and bounds opening a watch with `establishInitial` from the table above.
+
+This example raises each cluster's budget to 50 requests a second, with bursts of 100, and caps one request at 15 seconds:
+
+```yaml title="values.yaml"
+ome:
+  multicluster:
+    enabled: true
+    role: control-plane
+    config:
+      placement:
+        memberOperatorNamespace: ome
+      workloadCluster:
+        clientQPS: 50
+        clientBurst: 100
+        perCallTimeout: "15s"
+```
+
+Upgrade with your values file and wait for the rollout, as [Step 1](#step-1-set-the-window) shows — the `multicluster` entry is read once, at startup, and the restarted manager builds every cluster's client with the new limits. Then check the rendered values:
+
+```bash
+kubectl get configmap inferenceservice-config -n ome -o jsonpath='{.data.multicluster}' \
+  | jq '.workloadCluster | {clientQPS, clientBurst, perCallTimeout}'
+```
+
+```output
+{
+  "clientQPS": 50,
+  "clientBurst": 100,
+  "perCallTimeout": "15s"
+}
+```
+
+The manager refuses a stated `perCallTimeout` that isn't a positive duration at startup, like the block's other durations — see [Troubleshooting](#the-manager-rollout-doesnt-finish). The two numbers get no such check: a zero or negative `clientQPS` or `clientBurst` quietly keeps the client-go default.
 
 ## Troubleshooting
 
