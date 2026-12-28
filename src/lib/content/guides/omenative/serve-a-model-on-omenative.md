@@ -193,7 +193,7 @@ If the InferenceReplica exists but its `CURRENT`, `READY` and `AVAILABLE` column
 kubectl logs -n ome -l control-plane=ome-controller-manager --tail=-1 | grep 'InferenceReplica controller'
 ```
 
-A replica that runs the controller logs `Setting up InferenceReplica controller`. If one logs `InferenceReplica controller disabled via --enable-inferencereplica-controller=false`, the `manager` container of the `ome-controller-manager` Deployment has that flag. The chart doesn't set it, so remove it where it was added.
+A replica that runs the controller logs `Setting up InferenceReplica controller`. If one logs `InferenceReplica controller does not run: --enable-inferencereplica-controller=false`, the flag is off. The chart always passes it, from the Helm value `ome.controller.inferenceReplicaController.enabled`, so set the value back to `true` and upgrade, as [Configure the controller](../operate-ome/configure-the-controller.md#with-a-helm-value) shows — or, when the chart's argument already reads `true`, remove the patched `false` that follows it, since the manager uses the last flag when one appears twice.
 
 ### The webhook rejects the InferenceService
 
