@@ -1,9 +1,9 @@
 ---
 title: Select accelerators
-description: Pick the AcceleratorClass for the engine and decoder by naming a class, or let OME choose one with the BestFit, Cheapest, MostCapable or FirstAvailable policy.
+description: Pick the AcceleratorClass for the engine, decoder and encoder by naming a class, or let OME choose one with the BestFit, Cheapest, MostCapable or FirstAvailable policy.
 ---
 
-Run an InferenceService's engine on the GPU type you want. Pin an [AcceleratorClass](../../concepts/runtimes/accelerator-classes.md) by name, or set a policy that picks the best-fitting, cheapest or most capable class that the serving runtime lists. The engine's pods then run on that class's nodes, and the runtime can tune the model server for the class. In a prefill-decode deployment, the decoder can use a class of its own.
+Run an InferenceService's engine on the GPU type you want. Pin an [AcceleratorClass](../../concepts/runtimes/accelerator-classes.md) by name, or set a policy that picks the best-fitting, cheapest or most capable class that the serving runtime lists. The engine's pods then run on that class's nodes, and the runtime can tune the model server for the class. In a prefill-decode deployment, the decoder can use a class of its own, and so can the [encoder](../../concepts/serving/inference-services.md#the-encoder) of an encoder-prefill-decode deployment.
 
 <div class="prerequisites" markdown>
 
@@ -18,7 +18,7 @@ Run an InferenceService's engine on the GPU type you want. Pin an [AcceleratorCl
 
 ## How OME picks a class
 
-A serving runtime lists the classes it runs on in `spec.acceleratorRequirements.acceleratorClasses`. If the list is empty, no component gets a class, even one that the InferenceService names. Otherwise, OME picks a class for the engine and for the decoder from what the InferenceService sets in `spec.acceleratorSelector`, or in the component's [`acceleratorOverride`](#override-the-class-for-one-component):
+A serving runtime lists the classes it runs on in `spec.acceleratorRequirements.acceleratorClasses`. If the list is empty, no component gets a class, even one that the InferenceService names. Otherwise, OME picks a class for the engine, the decoder and the encoder from what the InferenceService sets in `spec.acceleratorSelector`, or in the component's [`acceleratorOverride`](#override-the-class-for-one-component):
 
 | The InferenceService sets | The component gets |
 | --- | --- |
@@ -269,7 +269,7 @@ Constraints limit the classes that a policy picks from. Set them in `spec.accele
 
 ## Override the class for one component
 
-Set `acceleratorOverride` on `spec.engine` or `spec.decoder` to give that component its own `acceleratorClass`, `policy` or `constraints`. Each field the override sets replaces the same field of `spec.acceleratorSelector`, and a field it leaves unset comes from there: an override that sets only `constraints` keeps the service's policy, which then filters with the override's block.
+Set `acceleratorOverride` on `spec.engine`, `spec.decoder` or `spec.encoder` to give that component its own `acceleratorClass`, `policy` or `constraints`. Each field the override sets replaces the same field of `spec.acceleratorSelector`, and a field it leaves unset comes from there: an override that sets only `constraints` keeps the service's policy, which then filters with the override's block.
 
 This InferenceService serves another model, `llama-3-3-70b-instruct`, in prefill-decode mode, because the catalog has a prefill-decode runtime for it. The engine, which runs prefill, gets the class that `Cheapest` picks. The decoder is pinned to `nvidia-h200`, for its higher memory bandwidth:
 
@@ -338,7 +338,7 @@ LAST SEEN   TYPE      REASON                  OBJECT                       MESSA
 12s         Warning   AcceleratorClassError   inferenceservice/qwen3-32b   Failed to get accelerator class for engine: accelerator class nvidia-h100 not found at cluster scope
 ```
 
-The class that the InferenceService names is missing from the cluster. Create the class or fix the name. Until then, OME leaves the serving workload as it is, and keeps retrying.
+The class that the InferenceService names is missing from the cluster. The message names the component whose class is missing: engine, decoder or encoder. Create the class or fix the name. Until then, OME leaves the serving workload as it is, and keeps retrying.
 
 ### The pods don't get the class's node selector
 

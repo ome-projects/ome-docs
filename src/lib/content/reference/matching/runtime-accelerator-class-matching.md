@@ -183,7 +183,7 @@ To clear the rejection or the warning, add the class to the runtime's list, as i
 
 ## Matching versus the class a component gets
 
-Matching only narrows the runtimes. Once OME has the runtime, it picks a class for the engine and the decoder from `spec.acceleratorSelector` and the overrides, as [How OME picks a class](../../guides/deploy-models/select-accelerators.md#how-ome-picks-a-class) describes. The `ome.io/accelerator-class` annotation counts only for matching: it gives no component a class. When the class that a component names is missing, OME records an `AcceleratorClassError` Warning event and leaves the serving workload as it is until the class exists. See [Change or delete a class](../../concepts/runtimes/accelerator-classes.md#change-or-delete-a-class).
+Matching only narrows the runtimes. Once OME has the runtime, it picks a class for the engine, the decoder and the encoder from `spec.acceleratorSelector` and the overrides, as [How OME picks a class](../../guides/deploy-models/select-accelerators.md#how-ome-picks-a-class) describes. The `ome.io/accelerator-class` annotation counts only for matching: it gives no component a class. When the class that a component names is missing, OME records an `AcceleratorClassError` Warning event and leaves the serving workload as it is until the class exists. See [Change or delete a class](../../concepts/runtimes/accelerator-classes.md#change-or-delete-a-class).
 
 ## Related pages
 
