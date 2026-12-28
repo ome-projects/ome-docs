@@ -265,6 +265,7 @@ The settings are values of the `ome-resources` chart under `ome.controller.ingre
 | `namespaceIngressGateways` | `{}` | | Gateways for the InferenceServices in a namespace. See [Use per-namespace gateways](namespace-gateways.md). Since v1.3. |
 | `consistentHashHeaders` | `["x-routing-key", "X-SMG-Routing-Key"]` | `ome.io/ingress-consistent-hash-headers` | Headers that the default BackendTrafficPolicy hashes, so that requests with the same values reach the same pod. Since v1.3. |
 | `defaultRouteTimeoutSeconds` | `0` | | Request timeout of the HTTPRoutes, in seconds. `0` turns it off. See [Configure route timeouts](configure-route-timeouts.md). Since v1.3. |
+| `routeProviderCapabilities` | `{}` | | Per route provider, the per-revision traffic intent it can express — what a canary step's `traffic` asks of the external route. See [Declare the route provider's capabilities](#declare-the-route-providers-capabilities). Since v1.3. |
 
 Leave `ingressGateway.gateway`, `ingressGateway.gatewayService`, `pathTemplate`, `additionalIngressDomains` and `disableIstioVirtualHost` at the chart's values. OME ignores them, but a wrong value stops the controller from starting, as [The controller keeps restarting](#the-controller-keeps-restarting) describes.
 
@@ -287,6 +288,34 @@ inferenceservice.ome.io/llama-3-2-1b-instruct annotated
 Its Ingress hostname becomes `llama-3-2-1b-instruct.llama-demo.internal.example.com`. With Gateway API, its shared host becomes `llm.internal.example.com`, which the Gateway's listener must accept.
 
 OME copies the InferenceService's annotations to its routes, so annotations for your Ingress controller or Gateway, such as ingress-nginx's, go on the InferenceService. Set them when you create it: OME copies a later change to an existing route only along with a change to the route's spec.
+
+### Declare the route provider's capabilities {since=v1.3}
+
+A [canary](../../reference/rollouts/canary-progression.md) step's `traffic` asks the route provider — whatever renders the InferenceService's external route: Gateway API HTTPRoutes, a Kubernetes Ingress, or nothing at all while ingress creation is off — to split that route between revisions by percentage. OME has no built-in record of which providers can, so `routeProviderCapabilities` is where you declare it, per provider:
+
+```yaml title="values.yaml"
+ome:
+  controller:
+    ingressGateway:
+      routeProviderCapabilities:
+        GatewayAPI: ["weightedRevisionRouting"]
+        KubernetesIngress: []
+        None: []
+```
+
+Each key is a provider as an InferenceService resolves it, with its own [ingress annotations](#per-service-overrides) applied: `GatewayAPI` with `enableGatewayAPI: true`, `KubernetesIngress` with ingress creation on without Gateway API, and `None` with ingress creation off — for the cluster, or for one InferenceService through `ome.io/ingress-disable-creation` — so requests reach the external Service directly. The one capability token is `weightedRevisionRouting`: splitting a component's external route across its revisions by percentage, which [OME's HTTPRoutes carry as weighted backends](../../concepts/rollouts-and-traffic/ingress.md#weighted-backends-during-a-rollout) and a Kubernetes Ingress can't express. Any other key or token stops the controller at config load: see [The controller keeps restarting](#the-controller-keeps-restarting).
+
+The admission webhook and the rollout run layer read the same declaration. For an InferenceService whose canary covers the externally routed component — the router when the spec declares one, otherwise the engine — the provider's entry decides what runs:
+
+| The provider's entry | What OME does |
+| --- | --- |
+| Absent — every provider, with the chart's default `{}` | Gates nothing: the canary is admitted, and its traffic percentages apply unverified. The `TrafficIntentReady` condition reads `Unknown` with the reason `RouteProviderCapabilitiesUnknown`, and a Normal `TrafficIntentUnverified` event names the unverified field. |
+| A list without `weightedRevisionRouting`, such as `[]` | The webhook rejects a new canary, and [the rollout of a stored one parks](../../concepts/rollouts-and-traffic/rollout-policy.md#fail-closed-parking) instead of running the steps with the percentages dropped — both under the reason `RouteProviderUnsupported`, with the message that [Canary progression](../../reference/rollouts/canary-progression.md#the-route-providers-capabilities) quotes. `TrafficIntentReady` reads `False`, with a Warning `TrafficIntentUnsupported` event. |
+| A list with `weightedRevisionRouting` | The canary is admitted and runs, and `TrafficIntentReady` reads `True` with the reason `Supported`. |
+
+`TrafficIntentReady` is advisory — it never gates the aggregate `Ready` — and OME writes it only once the spec has carried such intent; when the intent leaves the spec, it turns `True` with the reason `NoIntent`. [Status](../../concepts/serving/inference-services.md#status) lists the InferenceService's conditions.
+
+A stored InferenceService whose provider is declared incapable after it was written keeps accepting unrelated edits: the webhook re-checks only an update that touches `spec.rollout`, changes what the intent asks for, or changes the provider it resolves to. Reconfiguring the provider under an open rollout run doesn't abort the run either: the run layer holds only at open, and the condition reports the new standing. The webhook enforces the declaration the controller started with, so change it as in [Step 1](#step-1-turn-on-ingress-creation), whose upgrade restarts the controller.
 
 ### Kustomize installs
 
@@ -385,7 +414,7 @@ Look for errors that name the InferenceService:
 
 ### The controller keeps restarting
 
-If the controller's pods restart over and over, and their logs show `Failed to initialize ingress configuration`, the controller rejects the `ingress` key. The error after that message says why. Since v1.3, `ingressGateway.gateway` and `ingressGateway.gatewayService` must be set, as they are in the chart. A list in `additionalIngressDomains` breaks the key on any release. Fix the value in your values file, and upgrade the release.
+If the controller's pods restart over and over, and their logs show `Failed to initialize ingress configuration`, the controller rejects the `ingress` key. The error after that message says why. Since v1.3, `ingressGateway.gateway` and `ingressGateway.gatewayService` must be set, as they are in the chart, and a [`routeProviderCapabilities`](#declare-the-route-providers-capabilities) entry with an unknown provider or capability breaks the key too — the error names the entry, such as `invalid ingress config - routeProviderCapabilities["GatewayApi"]: unknown route provider (one of [GatewayAPI KubernetesIngress None])`. A list in `additionalIngressDomains` breaks the key on any release. Fix the value in your values file, and upgrade the release.
 
 ### The hostname is missing or wrong
 
