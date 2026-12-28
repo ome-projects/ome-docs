@@ -81,6 +81,8 @@ With the Helm value from Step 1, and the chart's other values at their defaults,
 
 ```output
 --metrics-bind-address=:8080
+--webhook-port=9443
+--health-probe-addr=:8081
 --leader-elect
 --webhook
 --zap-encoder=console
@@ -90,6 +92,7 @@ With the Helm value from Step 1, and the chart's other values at their defaults,
 --runtime-revision-retention=10
 --runtime-revision-grace-period=24h
 --runtime-revision-resync=5m
+--enable-inferencereplica-controller=true
 --accelerator-resources=nvidia.com/gpu,google.com/tpu
 --kube-api-qps=100
 --kube-api-burst=200
@@ -98,7 +101,7 @@ With the Helm value from Step 1, and the chart's other values at their defaults,
 --leader-elect-retry-period=8s
 ```
 
-The first four arguments are always there, and patched flags come last. Flags missing from the list run with their defaults.
+The first six arguments are always there, and patched flags come last. A flag missing from the list runs with its in-code default, when it has one: the manager exits at startup without the flags that [Flags the manager requires](../../reference/operate-ome/controller-manager-flags.md#flags-the-manager-requires) lists.
 
 ## Tune leader election
 
@@ -177,7 +180,7 @@ ome:
     kubeAPIBurst: 400
 ```
 
-You don't have to set `kubeAPIQPS` and `kubeAPIBurst` together: with one value alone, the other keeps the chart's default, and the manager starts either way. But a `0` doesn't remove a limit: the chart then leaves the flag out, and the manager falls back to 20 requests a second, or a burst of 30 — far below the chart's values.
+You don't have to raise `kubeAPIQPS` and `kubeAPIBurst` together: with one value alone, the other keeps the chart's default. But a `0` doesn't remove a limit. With `kubeAPIQPS: 0`, the manager falls back to controller-runtime's 20 requests a second — far below the chart's values. With `kubeAPIBurst: 0`, the rate stays positive with no burst, and the manager exits at startup with `set --kube-api-burst to a positive value when --kube-api-qps is positive`: see [Troubleshooting](#the-manager-rollout-doesnt-finish).
 
 ### Tell whether the manager is throttled
 
@@ -809,11 +812,13 @@ Both features are off by default. To turn one on, set `ome.rolloutPolicy.enabled
 kubectl logs -n ome -l control-plane=ome-controller-manager --tail=-1 | grep -E \
   -e 'Invalid leader election timing|invalid --multicluster-role|invalid multi-cluster configuration' \
   -e 'flag provided but not defined|invalid (boolean )?value ".*" for (flag )?-' \
-  -e 'Failed to initialize [a-zA-Z -]+ configuration'
+  -e 'Failed to initialize [a-zA-Z -]+ configuration' \
+  -e 'flags not set|set --kube-api-burst'
 ```
 
 | Message | Cause and fix |
 | --- | --- |
+| `flags not set: ...`, or `set --kube-api-burst to a positive value when --kube-api-qps is positive` | A flag the manager requires is missing: a patch or a values edit, such as `kubeAPIBurst: 0`, dropped an argument the chart always passes. The error names the flags, and [Flags the manager requires](../../reference/operate-ome/controller-manager-flags.md#flags-the-manager-requires) lists the rules. |
 | `Invalid leader election timing` | The lease values break a rule in [Lease timing](#lease-timing). The error gives the values and the rule. |
 | `invalid --multicluster-role` | Set `ome.multicluster.role` to `control-plane`, or leave it empty. |
 | `invalid multi-cluster configuration` | The `multicluster` entry of the `inferenceservice-config` ConfigMap breaks a rule, and the rest of the line says which. For `placement.memberReadRetry`, see [Retry a failed member read within a placement pass](#retry-a-failed-member-read-within-a-placement-pass); for a refused duration, such as the status pacing settings, see [Pace a placed service's status refresh](#pace-a-placed-services-status-refresh); for `placement.capacity` and `placement.memberOperatorNamespace`, see [Opt in to capacity-based placement](#opt-in-to-capacity-based-placement); for `workloadCluster.healthInterval` and `workloadCluster.connectionGrace`, see [Notice a lost workload cluster sooner](#notice-a-lost-workload-cluster-sooner). |

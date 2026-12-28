@@ -315,10 +315,10 @@ kubectl reports that it scaled the deployment, and names each webhook configurat
 Then run the controller:
 
 ```bash
-go run ./cmd/manager --zap-encoder=console --metrics-bind-address=127.0.0.1:8080 --health-probe-addr=127.0.0.1:8081
+go run ./cmd/manager --zap-encoder=console --metrics-bind-address=127.0.0.1:8080 --health-probe-addr=127.0.0.1:8081 --enable-inferencereplica-controller=true
 ```
 
-The controller connects to the cluster of your current kubectl context, logs `Starting manager` when it has set up, and runs until you stop it with Ctrl+C. The flags keep its metrics and health endpoints on `127.0.0.1`, where by default they listen on every interface.
+The controller connects to the cluster of your current kubectl context, logs `Starting manager` when it has set up, and runs until you stop it with Ctrl+C. The address flags keep its metrics and health endpoints on `127.0.0.1`; the metrics default, `:8080`, would listen on every interface. The manager also [requires](../reference/operate-ome/controller-manager-flags.md#flags-the-manager-requires) `--health-probe-addr` and an explicit `--enable-inferencereplica-controller`: leave one out, and it exits at startup with `flags not set`, naming it.
 
 From another terminal, check that the controller is ready:
 
@@ -382,7 +382,8 @@ Add a launch configuration to `.vscode/launch.json`:
       "args": [
         "--zap-encoder=console",
         "--metrics-bind-address=127.0.0.1:8080",
-        "--health-probe-addr=127.0.0.1:8081"
+        "--health-probe-addr=127.0.0.1:8081",
+        "--enable-inferencereplica-controller=true"
       ]
     }
   ]
@@ -403,7 +404,7 @@ To run and debug envtest tests from the editor, set `KUBEBUILDER_ASSETS` for the
 
 ### GoLand
 
-Add a Go Build run configuration. Set Run kind to Package, Package path to `sigs.k8s.io/ome/cmd/manager`, Working directory to the repository root, and Program arguments to `--zap-encoder=console --metrics-bind-address=127.0.0.1:8080 --health-probe-addr=127.0.0.1:8081`. When you run or debug it, the Run window shows `Starting manager` when the controller has set up.
+Add a Go Build run configuration. Set Run kind to Package, Package path to `sigs.k8s.io/ome/cmd/manager`, Working directory to the repository root, and Program arguments to `--zap-encoder=console --metrics-bind-address=127.0.0.1:8080 --health-probe-addr=127.0.0.1:8081 --enable-inferencereplica-controller=true`. When you run or debug it, the Run window shows `Starting manager` when the controller has set up.
 
 To run envtest tests, add `KUBEBUILDER_ASSETS` to the environment variables of the Go Test configuration template, set to the directory that `bin/setup-envtest use "$(cat .envtest-k8s-version)" -p path` prints.
 
