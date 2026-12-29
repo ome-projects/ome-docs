@@ -379,6 +379,8 @@ The first refusal has these causes, likeliest first:
 - An InferenceReplica of the InferenceService fails the identity checks — as [an encoder's replica](#the-encoder-never-appears) always does, so every release on a service with an encoder is refused — or is being deleted, or the component's InferenceReplica lacks `ome.io/controller-write: "true"`.
 - The component doesn't run in OMENative, has no InferenceReplica, or is claimed by two InferenceReplicas.
 
+On a service that declares all four roles — the engine, the decoder, the router and the encoder — the release refuses earlier and under a different message: its four `status.components` entries exceed the [target checks'](guarded-actions.md#target-checks) cap of three, so the command refuses with `action refused: safety inputs exceed inspection bounds` before it reads a retry block. Either way, [release the revision by annotation](../../guides/roll-out-changes/release-a-held-revision.md#release-by-annotation) instead: OME answers the annotation without the CLI's caps.
+
 [The command refuses the release](../../guides/roll-out-changes/release-a-held-revision.md#the-command-refuses-the-release) shows how to find out which applies.
 
 ### Examples {#release-held-examples}

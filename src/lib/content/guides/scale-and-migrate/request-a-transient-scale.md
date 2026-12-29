@@ -144,6 +144,8 @@ On a service that declares [`spec.encoder`](../../concepts/serving/inference-ser
 - `--component encoder` fails the argument check with `error: invalid scale arguments; require one service, component engine|decoder|router, positive base-10 --replicas, supported output/dry-run and valid namespace/context/timeout`. The command scales only those three components.
 - The engine, the decoder and the router refuse with `error: action refused: controller safety evidence is stale or inconsistent`. The safety check knows the same three components, so the encoder's entry in the service's `status.components` always reads as an issue, which [`kubectl ome rollout status`](../../reference/kubectl-ome/rollout.md#status) shows as `StatusMalformed`. Nothing is stale, and the refusal never clears, however long you wait or how often you rerun the dry run.
 
+When the service declares all four roles — the engine, the decoder, the router and the encoder — the second refusal reads `error: action refused: safety inputs exceed inspection bounds` instead, and is just as permanent: the four entries in `status.components` exceed the CLI's cap of three, and that check runs before the safety check above.
+
 To change a component's count on such a service, set its `minReplicas` and `maxReplicas` — the encoder takes them too — in the InferenceService or its runtime, as [Component autoscaling](../../concepts/serving/component-autoscaling.md) describes. [Services with an encoder](../../reference/kubectl-ome/scale.md#services-with-an-encoder) covers both refusals.
 
 ### A promote or rollback request is present
