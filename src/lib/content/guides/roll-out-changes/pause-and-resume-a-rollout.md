@@ -150,7 +150,7 @@ kubectl annotate inferenceservice chat -n prod ome.io/rollout-paused=freeze --ov
 inferenceservice.ome.io/chat annotated
 ```
 
-To go back, set `true` with `--overwrite`. However you set the pause, `kubectl ome rollout resume` ends it.
+To go back, set `true` with `--overwrite`. However you set the pause, `kubectl ome rollout resume` ends it — unless the service declares all four roles, where [`resume` refuses too](#omes-status-is-stale): then remove the annotation yourself with `kubectl annotate inferenceservice chat -n prod ome.io/rollout-paused-`.
 
 ## Troubleshooting
 
@@ -172,7 +172,9 @@ error: action refused: controller safety evidence is stale or inconsistent
 
 OME's status doesn't match the InferenceService yet, or contradicts itself. This happens most often right after a change. Wait a moment and run the command again. If it keeps failing, check the ISSUES row of `kubectl ome rollout status chat -n prod`, which the `status` [output fields](../../reference/kubectl-ome/rollout.md#status-output-fields) explain.
 
-On a service that declares [`spec.encoder`](../../concepts/serving/inference-services.md#the-encoder), though, `pause` always refuses this way, and waiting changes nothing: the replica evidence it reads knows the engine, the decoder and the router, and the encoder's replica fails the check, as [How the actions run](../../reference/kubectl-ome/rollout.md#how-the-actions-run) explains. [Set the annotation yourself](#pause-with-kubectl-annotate) to pause such a service; it holds the encoder's work like the rest. `resume` reads no replica evidence, so it ends the pause as usual.
+On a service that declares [`spec.encoder`](../../concepts/serving/inference-services.md#the-encoder) beside at most two other roles, though, `pause` always refuses this way, and waiting changes nothing: the replica evidence it reads knows the engine, the decoder and the router, and the encoder's replica fails the check, as [How the actions run](../../reference/kubectl-ome/rollout.md#how-the-actions-run) explains. [Set the annotation yourself](#pause-with-kubectl-annotate) to pause such a service; it holds the encoder's work like the rest. `resume` reads no replica evidence, so it ends the pause as usual.
+
+When the service declares all four roles — the engine, the decoder, the router and the encoder — `pause` and `resume` both refuse earlier, with `error: action refused: safety inputs exceed inspection bounds`: the four entries OME records in the service's `status.components` exceed the [target checks'](../../reference/kubectl-ome/guarded-actions.md#target-checks) cap of three. This refusal never clears either. The annotation still pauses such a service, and removing it resumes: OME reads the annotation, not the CLI's caps.
 
 ### The patch conflicts with a newer change
 
