@@ -109,7 +109,7 @@ rolloutpolicy.ome.io/canary-strict created
 A policy's query must suit every InferenceService that uses it. This one reads vLLM's time-to-first-token histogram, so it suits services on vLLM runtimes.
 
 !!! note "Where the `traffic` weight routes requests"
-    On the [Gateway API HTTPRoutes](ingress.md#weighted-backends-during-a-rollout) OME creates, a step's `traffic` weight splits the requests: during step 1 of the next section's example, the new revision gets about 10% of them, even on 1 of the 2 replicas. A Kubernetes Ingress can't express backend weights, so there the new revision's share follows its ready replicas, which the step's `capacity` sets — about half. See [Traffic weight in status](../../reference/rollouts/canary-progression.md#traffic-split).
+    On the [Gateway API HTTPRoutes](ingress.md#weighted-backends-during-a-rollout) OME creates, a step's `traffic` weight splits the requests: during step 1 of the next section's example, the new revision gets about 10% of them, even on 1 of the 2 replicas. A Kubernetes Ingress can't express backend weights, so there the new revision's share follows its ready replicas, which the step's `capacity` sets — about half. See [Traffic weight in status](../../reference/rollouts/canary-progression.md#traffic-split). A cluster that [declares the provider unable to split a route between revisions](../../guides/networking/configure-ingress.md#declare-the-route-providers-capabilities) rejects or [parks](#fail-closed-parking) such a canary instead of letting the share follow capacity.
 
 This policy holds a rolling update instead, with up to 25% extra replicas and no unavailable ones during the rollout:
 
@@ -234,8 +234,9 @@ If OME can't resolve a group's plan when a rollout would start, it parks the rol
 | `ProgressionMismatch` | The reference's `progression` doesn't match the policy, for example `canary` for a `rollingUpdate` policy. |
 | `ProviderUnbound` | A canary's `providerRef`, inline or from a policy, names a provider that isn't bound in `ome.metricProviders`. |
 | `PlanInvalid` | The progression that the group would run fails validation. |
+| `RouteProviderUnsupported` | A canary group's steps split the external route between revisions by percentage, but the [configured route provider declares](../../guides/networking/configure-ingress.md#declare-the-route-providers-capabilities) a capability set without `weightedRevisionRouting`. The webhook [rejects a new canary like this](../../reference/rollouts/canary-progression.md#the-route-providers-capabilities), so the park holds a stored one, admitted before the provider declared the set, instead of running its steps with the percentages dropped. Declare the capability, route through a provider that has it, or use a blue-green or rolling-update progression. |
 
-The InferenceService's `RolloutPlanReady` condition is then `False` with the reason, OME records a `RolloutPlanParked` warning event, and the park counts in [`ome_rollout_run_parked_total`](#metrics). Fix the cause, or [give the group an inline progression](#inline-settings-win), and OME starts the rollout on its own.
+The InferenceService's `RolloutPlanReady` condition is then `False` with the reason, OME records a `RolloutPlanParked` warning event, and the park counts in [`ome_rollout_run_parked_total`](#metrics). Fix the cause, or [give the group an inline progression](#inline-settings-win) that avoids it, and OME starts the rollout on its own.
 
 ### A canary with no pinned run: `CanaryRunLost`
 
