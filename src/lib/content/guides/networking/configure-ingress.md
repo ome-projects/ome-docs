@@ -265,7 +265,7 @@ The settings are values of the `ome-resources` chart under `ome.controller.ingre
 | `namespaceIngressGateways` | `{}` | | Gateways for the InferenceServices in a namespace. See [Use per-namespace gateways](namespace-gateways.md). Since v1.3. |
 | `consistentHashHeaders` | `["x-routing-key", "X-SMG-Routing-Key"]` | `ome.io/ingress-consistent-hash-headers` | Headers that the default BackendTrafficPolicy hashes, so that requests with the same values reach the same pod. Since v1.3. |
 | `defaultRouteTimeoutSeconds` | `0` | | Request timeout of the HTTPRoutes, in seconds. `0` turns it off. See [Configure route timeouts](configure-route-timeouts.md). Since v1.3. |
-| `routeProviderCapabilities` | `{}` | | Per route provider, the per-revision traffic intent it can express — what a canary step's `traffic` asks of the external route. See [Declare the route provider's capabilities](#declare-the-route-providers-capabilities). Since v1.3. |
+| `routeProviderCapabilities` | `{}` | | Per route provider, the per-revision traffic intent it can express — what a canary step's `traffic` asks of the external route. See [Declare the route provider's capabilities](#declare-the-route-providers-capabilities). |
 
 Leave `ingressGateway.gateway`, `ingressGateway.gatewayService`, `pathTemplate`, `additionalIngressDomains` and `disableIstioVirtualHost` at the chart's values. OME ignores them, but a wrong value stops the controller from starting, as [The controller keeps restarting](#the-controller-keeps-restarting) describes.
 
@@ -289,7 +289,7 @@ Its Ingress hostname becomes `llama-3-2-1b-instruct.llama-demo.internal.example.
 
 OME copies the InferenceService's annotations to its routes, so annotations for your Ingress controller or Gateway, such as ingress-nginx's, go on the InferenceService. Set them when you create it: OME copies a later change to an existing route only along with a change to the route's spec.
 
-### Declare the route provider's capabilities {since=v1.3}
+### Declare the route provider's capabilities
 
 A [canary](../../reference/rollouts/canary-progression.md) step's `traffic` asks the route provider — whatever renders the InferenceService's external route: Gateway API HTTPRoutes, a Kubernetes Ingress, or nothing at all while ingress creation is off — to split that route between revisions by percentage. OME has no built-in record of which providers can, so `routeProviderCapabilities` is where you declare it, per provider:
 
@@ -414,7 +414,7 @@ Look for errors that name the InferenceService:
 
 ### The controller keeps restarting
 
-If the controller's pods restart over and over, and their logs show `Failed to initialize ingress configuration`, the controller rejects the `ingress` key. The error after that message says why. Since v1.3, `ingressGateway.gateway` and `ingressGateway.gatewayService` must be set, as they are in the chart, and a [`routeProviderCapabilities`](#declare-the-route-providers-capabilities) entry with an unknown provider or capability breaks the key too — the error names the entry, such as `invalid ingress config - routeProviderCapabilities["GatewayApi"]: unknown route provider (one of [GatewayAPI KubernetesIngress None])`. A list in `additionalIngressDomains` breaks the key on any release. Fix the value in your values file, and upgrade the release.
+If the controller's pods restart over and over, and their logs show `Failed to initialize ingress configuration`, the controller rejects the `ingress` key. The error after that message says why. Since v1.3, `ingressGateway.gateway` and `ingressGateway.gatewayService` must be set, as they are in the chart. A [`routeProviderCapabilities`](#declare-the-route-providers-capabilities) entry with an unknown provider or capability breaks the key too — the error names the entry, such as `invalid ingress config - routeProviderCapabilities["GatewayApi"]: unknown route provider (one of [GatewayAPI KubernetesIngress None])`. A list in `additionalIngressDomains` breaks the key on any release. Fix the value in your values file, and upgrade the release.
 
 ### The hostname is missing or wrong
 
