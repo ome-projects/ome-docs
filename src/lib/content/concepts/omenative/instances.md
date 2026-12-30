@@ -179,6 +179,20 @@ While something outside the Instance holds an operation, such as a scheduling ga
 | `SourceUnrouted` | Nothing: during a surge, the old Instance left rotation before OME drained it. The clock keeps running. |
 | `RetiredReplacementTerminating` | OME's own deletion: a multi-pod surge retired its replacement gang, and the members are still terminating. The source and the replacement both carry it. The clock keeps running. |
 
+A `QuotaExceeded` hold isn't a failure: the Instance is queued behind capacity, not stuck. The attempt keeps its phase and its operation, and OME keeps retrying the create until one completes with no refusal — quota freed up — which ends the hold and re-arms the parked deadline with a full window from that moment. The clock stops from the moment of the refusal itself, which OME records in the operation's `capacityRefusedAt`, so its deadline never fails a quota-blocked Instance — not even a deadline that passed before the hold was recorded. The wait is never a failure, so no revision is charged, and nothing counts toward a [revision hold](#what-ome-does-with-a-failed-instance).
+
+Status keeps the token and that moment, and nothing else — no `lastFailure`, and not the API server's message, which names the namespace's current usage and the pod that lost the race, so it changes with every retried create and would rewrite status for as long as the wait lasts. The message goes to the one Normal `InstanceQuotaBlocked` event OME records on the InferenceService per blocking episode, when the refusal becomes the operation's reported wait: an attempt already waiting on the scheduler or on a node that stopped reporting hears nothing new. The refusals that follow in the same episode record nothing, and the next event comes once a create that goes through ends the episode and a later refusal starts a new one. For a multi-pod Instance, the event waits on the whole gang — `waiting on capacity for all 4 members` — because its pods start together: OME asks the namespace's quotas for room for the whole set before it creates any member, so a gang the quota can take only part of holds nothing while it waits. For the example's engine, scaled to a third Instance whose pod the namespace's ResourceQuota has no room for:
+
+```bash
+kubectl get events -n qwen3-0-6b --field-selector reason=InstanceQuotaBlocked \
+  -o custom-columns=TYPE:.type,MESSAGE:.message
+```
+
+```output
+TYPE     MESSAGE
+Normal   OMENative component=engine instance=2 waiting on capacity: pods "qwen3-0-6b-engine-2-default-0" is forbidden: exceeded quota: qwen3-0-6b-quota, requested: requests.nvidia.com/gpu=1, used: requests.nvidia.com/gpu=2, limited: requests.nvidia.com/gpu=2
+```
+
 An `AdmissionUnavailable` hold isn't a failure: the attempt keeps its phase and its operation, and OME keeps retrying the write until one goes through admission again, which ends the hold. OME records the wait in the Instance's `lastFailure` under the same `AdmissionUnavailable` reason, with the refused pod and the API server's own message, which names the webhook it couldn't reach, and one `InstanceAdmissionUnavailable` warning event per episode carries that message. The wait blames no revision — no revision can reach a webhook the API server can't — so it never counts toward a [revision hold](#what-ome-does-with-a-failed-instance).
 
 A `CapacityProvisioning` hold withholds the pod itself: OME creates it only once the capacity is ready, so neither the scheduler nor `kubectl get pods` sees it. An Instance's pods start together, so one withheld pod holds the creates of all of them. The Instance's `lastFailure` records the hold under the same `CapacityProvisioning` reason, naming the withheld pod and the provisioner's explanation of what the capacity waits for, which changes only when the state of the capacity does. This wait blames no revision either — a provisioner outside the Instance readies the capacity — so it never counts toward a revision hold. [Provision TPU slices](../../guides/omenative/provision-tpu-slices.md#step-3-watch-the-slice-and-the-pod) watches the wait on a live Instance.
