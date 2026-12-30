@@ -172,13 +172,13 @@ Autoscaling is one of:
 | --- | --- |
 | `Reported / Reported parent status` | Every component's autoscaler status is complete. |
 | `Partial / Reported parent status` | A component's autoscaler status is incomplete, or some components have none. |
-| `Invalid / Reported parent status` | `status.components` has a key the CLI doesn't know, as it always does on a service with an encoder, or a component's autoscaler status is invalid. |
-| `Unavailable / Unavailable parent status` | `status.components` has no engine, decoder or router entry, or is too large to read. |
+| `Invalid / Reported parent status` | `status.components` has a key the CLI doesn't know — as it does on a service with an encoder, unless a fourth entry tips the row to `Unavailable` — or a component's autoscaler status is invalid. |
+| `Unavailable / Unavailable parent status` | `status.components` has no engine, decoder or router entry, has more than three entries — as on a service that declares all four roles — or is too large to read. |
 | `Unavailable; parent read, no usable scaler status` | The component entries carry no autoscaler status. |
 
 [`kubectl ome autoscale status`](autoscale.md#status-output-fields) explains the values in a Scale row and the Autoscale issue codes. The state in Scale target and Scale conditions is `Reported`, `NotReported`, `Unavailable` or `Invalid`. `PolicyEvidenceInvalid` and `PolicyConditionConflict` come from an [AutoscalerPolicy](../../concepts/serving/autoscaler-policy.md), which is alpha.
 
-The controller also records an [encoder](../../concepts/serving/inference-services.md#the-encoder)'s autoscaler status, under `status.components.encoder`, a key the CLI doesn't read. So once that entry exists, a service with `spec.encoder` always shows Autoscaling `Invalid / Reported parent status` with the Autoscale issue `UnknownComponentStatus`, and no `Scale encoder` row. That marks the CLI's limit, not a problem the controller found: the other components' rows still report as usual.
+The controller also records an [encoder](../../concepts/serving/inference-services.md#the-encoder)'s autoscaler status, under `status.components.encoder`, a key the CLI doesn't read. So once that entry exists, a service with `spec.encoder` shows Autoscaling `Invalid / Reported parent status` with the Autoscale issue `UnknownComponentStatus`, and no `Scale encoder` row — as long as `status.components` holds at most three entries, as on a service with an engine, an encoder and at most one other role. A service that declares all four of `spec.engine`, `spec.decoder`, `spec.router` and `spec.encoder` outgrows that: once the controller records its fourth entry, the report skips the autoscaler status without reading it, so Autoscaling reads `Unavailable / Unavailable parent status`, no `Scale` row appears, and the Issue rows `CollectionLimitExceeded` and `AutoscaleUnavailable` follow. Either way that marks the CLI's limit, not a problem the controller found: with at most three entries, the other components' rows still report as usual, and [`kubectl ome autoscale status`](autoscale.md#status), which reads any number of entries, shows `Invalid` with `UnknownComponentStatus` — and the engine, decoder and router rows — on both shapes.
 
 ### Placement
 
@@ -300,7 +300,7 @@ An issue about a pod or an event means the CLI left it out of the report. The is
 
 | Issue | Meaning |
 | --- | --- |
-| `AutoscaleUnavailable` | The autoscaler status is too large to read, so the report skips it. |
+| `AutoscaleUnavailable` | The autoscaler status is too large to read, so the report skips it. Four `status.components` entries, as a service with all four roles has, is enough: see [Autoscaling](#autoscaling). |
 | `CollectionLimitExceeded` | Part of what the CLI read is larger than the report holds. |
 | `EventIdentityRejected` | An event doesn't match the service or a counted pod. |
 | `EventMalformed` | An event is malformed. |
