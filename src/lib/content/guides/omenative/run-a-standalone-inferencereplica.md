@@ -5,7 +5,7 @@ description: "Create an InferenceReplica directly, with no parent InferenceServi
 since: v1.3
 ---
 
-An [InferenceReplica](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-InferenceReplica) is one pod set on [OMENative](../../concepts/omenative/overview.md): N [Instances](../../concepts/omenative/instances.md) of the same pod templates, with one revision history and one rollout. OME writes one for each OMENative component of an InferenceService. You can also create one directly, with no parent InferenceService: a standalone replica, whose spec, scaling and rollouts stay with you. Run one as a serving pool you manage yourself, or put an InferenceService's stable names and routes in front of it with [referenced replicas](../../concepts/serving/inference-services.md#referenced-replicas).
+An [InferenceReplica](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-InferenceReplica) is one pod set on [OMENative](../../concepts/omenative/overview.md): N [Instances](../../concepts/omenative/instances.md) of the same pod templates, with one revision history and one rollout. OME writes one for each OMENative component of an InferenceService. You can also create one directly, with no parent InferenceService: a standalone replica, whose spec, scaling and rollouts stay with you. Run one as a serving pool you manage yourself, or put an InferenceService's stable names and routes in front of it with [referenced replicas](../../concepts/serving/inference-services.md#referenced-replicas) — a fronting service with `spec.rollout` [runs the replica's rollout and holds its rollout-control fields](#when-a-fronting-inferenceservice-holds-the-rollout).
 
 Here you create a standalone engine replica that serves a model, check what OME runs for it, and scale it.
 
@@ -159,7 +159,32 @@ You hold and steer a rollout with the same fields the InferenceService controlle
 - `spec.pacing.rollbackToRevision` rolls every Instance back to a named ControllerRevision of this replica. A revision the replica doesn't control, or one that no longer exists, doesn't hold the rollout: the Instances roll to the current spec instead. See [A RollbackRevisionForeign warning](#a-rollbackrevisionforeign-warning).
 - `spec.minReadySeconds` makes a newly `Ready` pod wait before it counts as `Available`, which [paces drains and promotions](../roll-out-changes/pace-rollouts-with-min-ready-seconds.md). On a replica it's this top-level field: the webhook rejects the nested `spec.lifecycle.minReadySeconds`, which nothing reads here.
 
+When an InferenceService fronts the replica and runs a rollout over it, these fields — except `spec.minReadySeconds` — and `spec.pairingProtocol` are [held by the service](#when-a-fronting-inferenceservice-holds-the-rollout): the webhook refuses your changes to them until the hold is released.
+
 Failed Instances work as on any OMENative component: set the `ome.io/reset-instances` annotation on the replica to [rebuild them](reset-failed-instances.md) once you've fixed the cause. Manual [Instance migration](../../concepts/omenative/migration-and-transient-scale.md) isn't available: it surges through a per-revision Service that only an InferenceService creates, so the webhook rejects a migration request on a standalone replica.
+
+### When a fronting InferenceService holds the rollout
+
+An InferenceService that [fronts the replica](../../concepts/serving/inference-services.md#referenced-replicas) through `spec.replicaRefs` and declares `spec.rollout` runs the rollout over your replica. Its controller sets the pause, sizes the canary's partition on your replica count and, when the service names one, the pairing protocol — and, in the same write, records the hold in the replica's `ome.io/composed-fields` annotation: the service's name, then the five rollout-control fields it holds.
+
+```bash
+kubectl get inferencereplica llama-pool -n llama-demo -o jsonpath='{.metadata.annotations.ome\.io/composed-fields}'
+```
+
+```output
+llama-fronted:pacing.partition,paused,pauseMode,pacing.rollbackToRevision,pairingProtocol
+```
+
+While the annotation names a service, the webhook refuses your change to any of the five fields with `the rollout-control fields (pacing.partition, paused, pauseMode, pacing.rollbackToRevision, pairingProtocol) are held by InferenceService llama-demo/llama-fronted; change that service's spec.rollout or its ome.io/rollout-paused annotation instead`. Do what the message says: while the hold stands, the service's `spec.rollout` steers the rollout, [its `ome.io/rollout-paused` annotation](../roll-out-changes/pause-and-resume-a-rollout.md) pauses it, and the service's controller writes the outcome onto the replica.
+
+The hold covers exactly the five fields, and everything else stays yours: `spec.replicas`, the template source, `spec.minReadySeconds`, `spec.pacing.maxUnavailable` — a user field even during the service's rollout — the rest of the spec, and metadata such as the `ome.io/reset-instances` annotation. You may scale below the service's partition: your write skips the partition check while the hold stands, and the service sizes the partition for your new count on its next pass. Deleting the replica is never gated. What you can't touch is the `ome.io/composed-fields` annotation itself: only the controller adds, changes or removes it, and your write of it is refused with `the ome.io/composed-fields annotation is written by the InferenceService controller; to release the fields it names, remove the reference on the InferenceService instead`.
+
+The boundary cuts both ways. On a replica it doesn't project, the InferenceService controller is a composer, not the owner: its change to any field outside the five is refused with `the InferenceService controller writes only rollout-control fields (pacing.partition, paused, pauseMode, pacing.rollbackToRevision, pairingProtocol) on a replica it does not project; the replica's owner writes its other fields`. A fronting service can never rewrite your templates, scale or availability budget.
+
+The webhook reads the hold from the annotation and the writer's identity, not from the service, so your writes stay refused until a controller write removes the annotation — even once the service is gone. The fronting service's controller returns the fields when it stops rolling, and the replica's own controller releases a hold that no longer stands — the service is gone, no longer names the replica through `spec.replicaRefs`, or declares no `spec.rollout`: `spec.paused`, `spec.pauseMode`, `spec.pacing.partition` and `spec.pacing.rollbackToRevision` go back to their zero values, the annotation goes, the replica keeps the pairing protocol its running pods use, and OME records a `RolloutControlReleased` event on the replica.
+
+!!! note "No controller identity, no hold"
+    The webhook recognizes the controller by the `inferenceReplica.controllerIdentity` entry of the `inferenceservice-config` ConfigMap, which both install paths configure; see [`ome.io/controller-write`](../../reference/api/labels-and-annotations.md#inferencereplica-annotations). On a cluster with no identity configured, it falls back to that annotation, which the controller stamps only on the replicas it projects, so on such a cluster no InferenceService takes or releases rollout control on a referenced replica.
 
 ## What the webhook rejects
 
@@ -168,8 +193,9 @@ OME's validating webhook checks every InferenceReplica create and update. It tel
 | You set | Why |
 | --- | --- |
 | `spec.parentRef` | Only the InferenceService controller sets it, on the replicas it projects. Omit it; it's also immutable. |
-| Annotations copied from a projected replica | Only the InferenceService controller writes the `ome.io/composed-fields` annotation: drop a copied one. Drop a copied `ome.io/controller-write: "true"` too: on a cluster with no controller identity configured in `inferenceservice-config`, it marks the write as the controller's, and the controller creates only the replicas it projects. |
+| Annotations copied from a projected replica | Only the InferenceService controller adds, changes or removes the `ome.io/composed-fields` annotation, which also records [a fronting service's rollout hold](#when-a-fronting-inferenceservice-holds-the-rollout): drop a copied one. Drop a copied `ome.io/controller-write: "true"` too: on a cluster with no controller identity configured in `inferenceservice-config`, it marks the write as the controller's, and the controller creates only the replicas it projects. |
 | `spec.placementExecution` or `spec.placementReplicaLimit` | Written only by the InferenceService controller. |
+| A rollout-control field a fronting InferenceService holds | While the `ome.io/composed-fields` annotation names a service, only that service's controller writes `spec.pacing.partition`, `spec.paused`, `spec.pauseMode`, `spec.pacing.rollbackToRevision` and `spec.pairingProtocol`. Change the service's `spec.rollout` or its `ome.io/rollout-paused` annotation instead: see [When a fronting InferenceService holds the rollout](#when-a-fronting-inferenceservice-holds-the-rollout). |
 | `spec.runners` together with `spec.modelRef` or `spec.runtimeRef`, or none of the three | A replica renders from [exactly one template source](#one-template-source). |
 | `spec.runtimeRef.autoSync: false` or `spec.runtimeRef.revision` | A replica renders the live runtime and keeps no snapshot of it, so a pin isn't honored. |
 | A `spec.runtimeRef` whose runtime has no piece for `spec.component` | The replica couldn't render, and no retry resolves it. A runtime that doesn't exist yet is admitted: the replica reports `RuntimeNotFound` and renders when it appears. |
@@ -181,7 +207,7 @@ OME's validating webhook checks every InferenceReplica create and update. It tel
 | A name an InferenceService's replicas would collide with | The webhook rejects the name of an existing InferenceService, and a name that is one plus an `-engine`, `-decoder` or `-router` suffix, because that InferenceService's projected replicas would share pod and Service names with yours. |
 | A change to `spec.component` | Immutable for every writer. Recreate the replica to change the role. |
 
-The webhook also checks every writer's shape: an autoscaler block that doesn't validate, `spec.pacing.partition` above `spec.replicas`, and a runner template whose `volumeMounts` name a volume the pod doesn't declare. Deleting a replica is never gated.
+The webhook also checks every writer's shape: an autoscaler block that doesn't validate, `spec.pacing.partition` above `spec.replicas` — skipped for your writes while [a fronting service holds the rollout](#when-a-fronting-inferenceservice-holds-the-rollout), so you can scale below the service's partition — and a runner template whose `volumeMounts` name a volume the pod doesn't declare. Deleting a replica is never gated.
 
 ## Troubleshooting
 
