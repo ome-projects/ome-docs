@@ -400,7 +400,7 @@ Alfred deletes a node's record when the node is `Clear` with no maintenance requ
 
 With `migration.apiVersion: v1`, the chart creates the ConfigMap `alfred-dispatch-state` in Alfred's namespace. The name is fixed. It's Alfred's journal: Alfred records each request there before it writes the request to the InferenceService. In every decision pass, in either mode, the leader updates each entry from what it observes. In recommend-only mode, it writes no requests.
 
-Its one key, `state.json`, holds `version` (`v1`), `entries` and, after a failure, `backoffUntil`, when the failure backoff ends. A document Alfred can't read, for example one with an unknown field, gives `JournalUnavailable`, and the log doesn't say why.
+Its one key, `state.json`, holds `version` (`v1`), `entries` and, after a failure, `backoffUntil`, when the failure backoff ends. The ConfigMap's annotation `alfred.ome.io/circuit-breaker` carries the circuit breaker across leader changes: see [The breaker checkpoint](#the-breaker-checkpoint). A document Alfred can't read, for example one with an unknown field, gives `JournalUnavailable`, and the log doesn't say why.
 
 To read the journal:
 
@@ -451,6 +451,28 @@ The manager's InferenceReplica controller acknowledges Alfred's requests. With `
 
 A `failed` or `stalled` entry sets `backoffUntil` to `migration.failureBackoff` (default 5 minutes) later, and Alfred withholds moves with `FailureBackoff` until then. Only `completed` and `failed` end an entry. Until then, a `stalled` entry withholds every new move with `UnresolvedRequest`, and some stalled entries never end: see [Handling the journal](#handling-the-journal).
 
+### The breaker checkpoint
+
+The journal also carries the [circuit breaker](../../concepts/scheduling/alfred-policies.md#global-limits) across leader changes. The leader writes the breaker's state into the ConfigMap's annotation `alfred.ome.io/circuit-breaker`, in the same update as the journal write that records each `completed` or `failed` entry, so the two can't diverge. An outcome counts, for the leader and in the checkpoint, only once that write succeeds: a failed write leaves the entry unresolved in the journal, so a later pass, even a new leader's, records the outcome instead. The leader's other journal writes keep the checkpoint current.
+
+The annotation's value is a JSON object:
+
+| Field | Meaning |
+| --- | --- |
+| `outcomes` | The breaker's recent outcomes, oldest first, one letter each: `S` for a completed migration, `F` for a failed one. At most 10. A trip clears the window, so it refills from empty while the pause runs. |
+| `until` | When the pause of the latest trip ends. Absent while the breaker has never tripped. |
+| `journal` | The SHA-256 digest, in hex, of the `state.json` value the checkpoint was written with. |
+
+A new leader restores the checkpoint once, on its first decision pass that can read the journal, and judges that pass's moves against the restored breaker, so a restored open pause rejects them with `CircuitBreakerOpen` right away. The pause keeps its end: it ends 60 minutes after the outcome that tripped the breaker, not 60 minutes after the leader change.
+
+The new leader starts with an empty window instead, as every new leader did before the checkpoint existed, when the checkpoint isn't usable:
+
+- The annotation is missing or malformed: not exactly these fields, letters other than `S` and `F`, or more than 10 of them.
+- `journal` doesn't match the current `state.json`. The digest ties the checkpoint to the journal data it was written with, so a writer that doesn't know the checkpoint, such as an older Alfred or your own [edit](#handling-the-journal), invalidates it instead of pairing it with the wrong journal.
+- `until` lies more than 60 minutes ahead, later than a trip at that moment could set, so a bad checkpoint can't hold execution longer than a real trip.
+
+Don't write or copy the annotation yourself.
+
 ### Handling the journal
 
 !!! warning "Keep the journal"
@@ -469,6 +491,8 @@ configmap/alfred-dispatch-state created
 Never `kubectl apply` or `kubectl replace` the file, and keep it out of Kustomize and GitOps syncs. If `kubectl create` fails with `AlreadyExists`, stop and inspect the existing journal.
 
 Some stalled entries never end: a request whose write never reached the InferenceService, or whose InferenceService or InferenceReplica was deleted or replaced. Alfred never cancels a request, so such an entry blocks new moves until you remove it from `entries` in `state.json`. [A request is stalled](../../guides/scheduling/let-alfred-migrate-instances.md#a-request-is-stalled) shows how to tell such an entry from a request that can still end, and how to remove it. When you turn migration back on, Alfred adopts the journal it finds.
+
+Removing an entry changes `state.json`, so the digest in the [breaker checkpoint](#the-breaker-checkpoint) no longer matches and Alfred ignores the checkpoint. The current leader keeps the circuit breaker it holds in memory, and checkpoints it again the next time a pass updates an entry; until then, a leader change starts the breaker with an empty window.
 
 ## Related pages
 

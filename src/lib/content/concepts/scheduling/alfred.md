@@ -103,7 +103,7 @@ Alfred never drains a node, and never evicts or deletes a pod. When OMENative mi
 
 ## High availability
 
-The chart runs three Alfred replicas by default. They elect a leader through the Lease `alfred.ome.io`, and the `alfred_leader_status` metric is 1 on the leader. Every replica observes the cluster and serves metrics on port 8080. The leader alone runs decision passes and writes recommendations and migration requests. A new leader picks up the requests in the dispatch journal before it writes a new one.
+The chart runs three Alfred replicas by default. They elect a leader through the Lease `alfred.ome.io`, and the `alfred_leader_status` metric is 1 on the leader. Every replica observes the cluster and serves metrics on port 8080. The leader alone runs decision passes and writes recommendations and migration requests. A new leader picks up the requests in the dispatch journal before it writes a new one, and restores the [circuit breaker](alfred-policies.md#global-limits) that earlier leaders checkpointed on the journal.
 
 Every replica reloads its configuration when the `alfred-config` ConfigMap changes. If the new configuration is invalid, Alfred records a `PolicyReloadFailed` event and keeps the last good one. See [Hot reload](../../reference/scheduling/alfred-configuration.md#hot-reload).
 
