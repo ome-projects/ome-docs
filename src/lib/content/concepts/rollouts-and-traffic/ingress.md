@@ -93,7 +93,7 @@ If OME can't write a route or the policy, it still creates the workloads, but th
 
 ### Routes
 
-For `llama-chat`, OME creates up to four HTTPRoutes, all with the hostname `llm.example.com` in the default scheme:
+In the default shared scheme, OME creates up to four HTTPRoutes for `llama-chat`, all with the hostname `llm.example.com`; in the [per-service scheme](#hostnames), only the first, `llama-chat`, exists:
 
 | HTTPRoute | Path prefix | Sends requests to |
 | --- | --- | --- |
@@ -127,10 +127,10 @@ A Kubernetes Ingress can't express backend weights, so it always sends requests 
 OME builds the hostnames in one of two schemes:
 
 - In the shared scheme, the default, every HTTPRoute has the hostname `<sharedHostPrefix>.<domain>`, which is `llm.example.com` with the chart's `sharedHostPrefix: llm`, and a path prefix of its own.
-- In the per-service scheme, which `perISVCSubdomain: true` turns on, an InferenceService's HTTPRoutes use a hostname from `domainTemplate`, such as `llama-chat.llama-demo.example.com`, and match the path prefix `/` with no rewrite.
+- In the per-service scheme, which `perISVCSubdomain: true` turns on, an InferenceService has one HTTPRoute, named after it, whose hostname comes from `domainTemplate`, such as `llama-chat.llama-demo.example.com`, matched at the path prefix `/` with no rewrite. Like the shared scheme's top-level route, it sends requests to the router, or to the engine when there's no router, and carries that component's traffic targets. The component routes of the [Routes](#routes) table exist only in the shared scheme, so a router or a decoder serves behind the service's route, with no address of its own.
 
-!!! warning "Routes overlap in the per-service scheme"
-    In the per-service scheme, all the routes of an InferenceService match the same hostname and path, and one of them takes every request. With a router or a decoder, requests can reach the wrong component. Keep those InferenceServices on the shared scheme, as [Choose a Gateway API host scheme](../../guides/networking/gateway-host-schemes.md) describes.
+!!! note "Old component routes retire after a switch"
+    When an InferenceService moves to the per-service scheme, OME rewrites its top-level route to the new hostname at once, but not its component routes: they keep serving at their old hostname and paths, with current backends, until the service's own route can take their traffic — every Gateway accepts it, its backends have ready endpoints, and a declared router has serving pods. Then OME deletes them. `IngressReady` stays `False` through the switch, reporting these waits with the reason `HttpRouteNotReady` and ending with the message `Waiting for component routes to disappear from the service hostname`. [Choose a Gateway API host scheme](../../guides/networking/gateway-host-schemes.md) walks through a switch.
 
 `additionalIngressGateways` attaches the routes to more Gateways, each with its own domain, and `namespaceIngressGateways` picks the Gateways for the InferenceServices in a namespace. See [Use multiple gateways](../../guides/networking/multiple-gateways.md) and [Use per-namespace gateways](../../guides/networking/namespace-gateways.md).
 
@@ -217,7 +217,7 @@ The InferenceService is `Ready` only when `IngressReady` is `True`, as [Status](
 | --- | --- |
 | The external Service | Always, with the reason `IngressDisabled`. |
 | A Kubernetes Ingress | OME has created the Ingress and read the URL's port from the target Service — the router's, or the engine's when there's no router. Before the Ingress, it waits for the router, or the decoder when there's no router, or else the engine. It doesn't check your ingress controller. |
-| HTTPRoutes | Every component that backs a route — the engine, and a declared or [referenced](#referenced-replicas) router and decoder, never an encoder — is ready, or is an OMENative component with a serving Instance. Every Gateway on every HTTPRoute has accepted the route's current generation, with no `False` condition at that generation: see [Route edits and gateway acceptance](#route-edits-and-gateway-acceptance). The Gateway can reject the default BackendTrafficPolicy without changing `IngressReady`. |
+| HTTPRoutes | Every component that backs a route — the engine, and a declared or [referenced](#referenced-replicas) router and decoder, never an encoder — is ready, or is an OMENative component with a serving Instance. Every Gateway on every HTTPRoute has accepted the route's current generation, with no `False` condition at that generation: see [Route edits and gateway acceptance](#route-edits-and-gateway-acceptance). The Gateway can reject the default BackendTrafficPolicy without changing `IngressReady`. In the [per-service scheme](#hostnames), the service has one route, so the wait covers the component that backs it — the router, which must have serving pods, or the engine when there's no router — and, after a switch of scheme, the retirement of the old component routes. |
 
 An encoder never joins the wait, with an Ingress or with HTTPRoutes: `IngressReady` follows the components that back routes, so on an InferenceService with `spec.encoder` it turns `True` — and `Ready` with it, when `EngineReady` is `True` too — while the encoder is still starting. Watch `EncoderReady`, which stays outside `Ready`, for the encoder itself: see [Status](../serving/inference-services.md#status) on the InferenceServices page.
 
@@ -227,9 +227,10 @@ When `IngressReady` is `False`, its reason and message say why:
 | --- | --- | --- |
 | `ComponentNotReady` | `Target service not ready for ingress creation`, or `engine component not ready for HTTPRoute creation` | OME creates the Ingress once the component is ready, and the HTTPRoute once the component is ready or, for an OMENative component, has a serving Instance: see [Routes](#routes). |
 | `ParentStatusNotAvailable` | `engine HTTPRoute awaiting gateway programming`, `engine HTTPRoute awaiting gateway reprogramming`, or `Engine HttpRouteNotReady` | A Gateway hasn't reported on the route's current generation: OME just created the route, just [updated it](#route-edits-and-gateway-acceptance), or a Gateway's report is missing or names an older generation. |
+| `HttpRouteNotReady` | `Waiting for the router to have serving pods`, `Waiting for the service route to resolve its backends and have ready endpoints`, or `Waiting for component routes to disappear from the service hostname` | In the [per-service scheme](#hostnames), the service's single route must be able to take all the traffic: a declared router needs serving pods and, while old component routes remain, the route's backends need ready endpoints behind Gateways that accept it. The last message shows once OME has deleted the old routes, until they're gone. |
 | The Gateway's reason, such as `NotAllowedByListeners` | `Engine`, then the Gateway's message | The Gateway reports a `False` condition at the route's current generation. |
 
-The HTTPRoute messages name the component, the engine in these examples. [Troubleshooting](../../guides/networking/configure-ingress.md#troubleshooting) in Configure ingress says what to do.
+The `ComponentNotReady` and `ParentStatusNotAvailable` messages name the component, the engine in these examples. [Troubleshooting](../../guides/networking/configure-ingress.md#troubleshooting) in Configure ingress says what to do.
 
 With a Kubernetes Ingress, the wait for the target Service's port never shows on the condition. A pass that can't read the port — the Service is absent, or declares no port — ends with the error and retries, without recording the wait in the status: the Ingress can exist while `status.url` stays unset, and `IngressReady` keeps its previous reason, `ComponentNotReady` from before the Ingress on a new InferenceService. The controller's log carries the error, `fails to reconcile ingress: target service port:`, then the cause, such as `services "llama-chat-engine" not found` or `service llama-demo/llama-chat-engine declares no port`. Once the Service declares a port, the next pass writes `status.url` and `IngressReady` turns `True`.
 

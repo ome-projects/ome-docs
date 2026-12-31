@@ -12,7 +12,7 @@ With Gateway API routing turned on, OME exposes an [InferenceService](../../conc
 | Path the backend receives | The path after the prefix | The path as sent |
 | An address for each component | Yes, such as `/prod/llama-chat-engine/` | No |
 | Certificates for HTTPS | One, for the shared host | A wildcard per namespace, by default |
-| Services with a router or decoder | Work | Requests can reach the wrong component |
+| HTTPRoutes for each service | An entry route, plus one per component | One, named after the service |
 
 Keep the shared host unless clients need each service on its own hostname, with the path as sent. Choose before clients depend on the URLs, because switching changes them.
 
@@ -21,7 +21,7 @@ Keep the shared host unless clients need each service on its own hostname, with 
 - OME v1.3 or later, installed with Helm as the release `ome` in the namespace `ome`, and `kubectl` access to the cluster. On v1.2.2, OME can't create HTTPRoutes. See [Install OME](../../getting-started/install.md).
 - Gateway API routing turned on with the Helm values `disableIngressCreation: false`, `enableGatewayAPI: true` and `omeIngressGateway`, which names your Gateway. Ingress creation is off by default. See [Configure ingress](configure-ingress.md). The examples use the Gateway `envoy-gateway-system/ome-gateway`.
 - A DNS domain you control, set as the Helm value `domain`. The chart's default, `svc.cluster.local`, isn't one. The examples use `example.com`. For HTTPS, add the certificate to the Gateway's listener yourself, and set the Helm value `urlScheme: https` so that `status.url` starts with `https`.
-- An InferenceService with no router or decoder. The examples use `llama-chat` in the namespace `prod`, which serves the [ClusterBaseModel](../../concepts/models/base-models.md) `llama-3-2-1b-instruct` with the [ClusterServingRuntime](../../concepts/runtimes/serving-runtimes.md) `srt-llama-3-2-1b-instruct`. With the service from [Serve your first model](../../getting-started/serve-your-first-model.md), use `qwen3-0-6b` as the name and the namespace.
+- An InferenceService. The examples use `llama-chat` in the namespace `prod`, with no router or decoder, which serves the [ClusterBaseModel](../../concepts/models/base-models.md) `llama-3-2-1b-instruct` with the [ClusterServingRuntime](../../concepts/runtimes/serving-runtimes.md) `srt-llama-3-2-1b-instruct`. With the service from [Serve your first model](../../getting-started/serve-your-first-model.md), use `qwen3-0-6b` as the name and the namespace.
 
 </div>
 
@@ -35,7 +35,7 @@ The shared host needs one DNS record that points `llm.example.com` at the Gatewa
 
 ## Per-service subdomains
 
-With `perISVCSubdomain: true`, each InferenceService gets its own hostname, rendered from the Helm value `domainTemplate`. All of the service's routes use that hostname and match at `/`, so the backend receives the path as sent.
+With `perISVCSubdomain: true`, each InferenceService gets its own hostname, rendered from the Helm value `domainTemplate`, and one HTTPRoute, named after the service, which matches that hostname at `/`, so the backend receives the path as sent. Like the shared host's entry route, it sends requests to the router, or to the engine when there's no router, so a service with a router or a decoder works in this scheme too — but its components get no address of their own.
 
 Each hostname needs a DNS record that resolves to the Gateway, and a certificate when the listener serves HTTPS. A wildcard certificate covers one label, so pick the template by the certificates you want:
 
@@ -46,27 +46,11 @@ Each hostname needs a DNS record that resolves to the Gateway, and a certificate
 
 With the second template, a service's name and namespace, with the hyphen, must fit in 63 characters, and no two services may join into the same hostname. A template can use `.Name`, `.Namespace`, `.IngressDomain`, `.Annotations` and `.Labels`, and must render a fully qualified domain name.
 
-!!! warning "Services with a router or decoder"
-    In this scheme, all of a service's routes match the same hostname and path `/`, and which one gets the requests depends on when OME created the routes. With a router or a decoder, requests can reach the wrong component. Keep those services on the shared host, as in [Step 1](#step-1-keep-services-with-a-router-or-decoder-on-the-shared-host).
+## Step 1: Switch the cluster's scheme {#switch-schemes-cluster-wide}
 
-## Step 1: Keep services with a router or decoder on the shared host
+OME rewrites each InferenceService's own route in place, so the URL that clients use stops working as soon as it does. Set up the DNS records and certificates for the new scheme first. To keep one InferenceService on the shared host — its clients keep their URLs, and its components their addresses — annotate it before the upgrade, as in [Override the scheme for one service](#override-the-scheme-for-one-service).
 
-If you're switching to per-service subdomains, annotate each InferenceService that has a router or a decoder, so that it stays on the shared host.
-
-!!! warning "Changing an annotation replaces the pods"
-    In [RawDeployment mode](../../concepts/architecture/deployment-modes.md), the default for a single-node engine, adding or changing an annotation on a running InferenceService replaces its pods in a rolling update. By default, a new pod starts before an old one stops, so each component needs room for one more pod, such as a free GPU for the engine.
-
-```bash
-kubectl annotate inferenceservice <name> -n <namespace> ome.io/ingress-per-isvc-subdomain=false
-```
-
-```output
-inferenceservice.ome.io/<name> annotated
-```
-
-## Step 2: Switch the cluster's scheme {#switch-schemes-cluster-wide}
-
-OME updates the existing HTTPRoutes in place, so the old hostnames and paths stop working as soon as it does. Set up the DNS records and certificates for the new scheme first.
+Moving a service to its own subdomain also retires its component routes, such as `llama-chat-engine`, because the per-service scheme serves one route per service. The old component routes keep serving at their shared-host paths, with current backends, until the service's new route can take their traffic: every Gateway accepts the route, its backends have ready endpoints, and a declared router has serving pods. Then OME deletes them. Until they're gone, `IngressReady` is `False` with the reason `HttpRouteNotReady` and, in turn, the messages `Waiting for the router to have serving pods`, `Waiting for the service route to resolve its backends and have ready endpoints` and `Waiting for component routes to disappear from the service hostname`; then it turns `True`, and the service is `Ready` again. Moving back to the shared host recreates the component routes.
 
 The Gateway's listener must also accept the new hostnames. A listener for `llm.example.com` doesn't accept `llama-chat.prod.example.com`, but one for `*.example.com`, or one with no hostname, does. A route whose hostname matches no listener reports `NoMatchingListenerHostname` in its status.
 
@@ -109,7 +93,7 @@ kubectl get configmap inferenceservice-config -n ome -o jsonpath='{.data.ingress
 
 With a kustomize install, add `"perISVCSubdomain": true` to the `ingress` key of the `inferenceservice-config` ConfigMap, apply it, and restart the controller, as [Kustomize installs](configure-ingress.md#kustomize-installs) shows.
 
-## Step 3: Check which scheme is active
+## Step 2: Check which scheme is active
 
 An annotation can override the cluster's scheme, so check the service's own routes:
 
@@ -129,10 +113,12 @@ kubectl get httproute llama-chat llama-chat-engine -n prod \
 === "Per-service subdomains"
 
     ```output
-    NAME                HOSTS                         PATH
-    llama-chat          llama-chat.prod.example.com   /
-    llama-chat-engine   llama-chat.prod.example.com   /
+    NAME         HOSTS                         PATH
+    llama-chat   llama-chat.prod.example.com   /
+    Error from server (NotFound): httproutes.gateway.networking.k8s.io "llama-chat-engine" not found
     ```
+
+On the shared host, each component has a route of its own. On its own subdomain, a service has one route, named after it, so the `NotFound` error is the expected result: OME has retired the engine's route. Right after a switch, the old component routes can linger until OME deletes them, as [Step 1](#switch-schemes-cluster-wide) describes.
 
 Then check the URL the service reports:
 
@@ -163,7 +149,10 @@ Two annotations on an InferenceService override the cluster's settings for its r
 | `perISVCSubdomain` | `false` | `ome.io/ingress-per-isvc-subdomain` | `true` gives each service its own hostname. On the annotation, `"true"` does, and any other value, such as `"false"`, keeps the service on the shared host. The value is case-sensitive. |
 | `sharedHostPrefix` | `llm` | `ome.io/ingress-shared-host-prefix` | The first label of the shared host. Empty gives the bare domain. No effect on a service with its own hostname. |
 
-Adding an annotation to a running service can replace its pods, as [Step 1](#step-1-keep-services-with-a-router-or-decoder-on-the-shared-host) warns, so set the annotations when you create a service. For example, to give `llama-chat` its own hostname while the rest of the cluster stays on the shared host:
+!!! warning "Changing an annotation replaces the pods"
+    In [RawDeployment mode](../../concepts/architecture/deployment-modes.md), the default for a single-node engine, adding or changing an annotation on a running InferenceService replaces its pods in a rolling update. By default, a new pod starts before an old one stops, so each component needs room for one more pod, such as a free GPU for the engine.
+
+Adding an annotation to a running service can replace its pods, so set the annotations when you create a service. For example, to give `llama-chat` its own hostname while the rest of the cluster stays on the shared host:
 
 ```bash
 kubectl annotate inferenceservice llama-chat -n prod ome.io/ingress-per-isvc-subdomain=true
@@ -173,7 +162,7 @@ kubectl annotate inferenceservice llama-chat -n prod ome.io/ingress-per-isvc-sub
 inferenceservice.ome.io/llama-chat annotated
 ```
 
-Its routes then use `llama-chat.prod.example.com` and match at `/`. With `ome.io/ingress-shared-host-prefix=experimental` instead, it moves to a shared host of its own, `experimental.example.com`, with the same path prefixes.
+Its route then uses `llama-chat.prod.example.com` and matches at `/`, and OME retires its old component routes, as in [Step 1](#switch-schemes-cluster-wide). With `ome.io/ingress-shared-host-prefix=experimental` instead, it moves to a shared host of its own, `experimental.example.com`, with the same path prefixes.
 
 `ome.io/ingress-domain` and `ome.io/ingress-domain-template` override `domain` and `domainTemplate` for one service: see [Ingress annotations](../../reference/api/labels-and-annotations.md#ingress-annotations).
 
@@ -181,7 +170,7 @@ Its routes then use `llama-chat.prod.example.com` and match at `/`. With `ome.io
 
 ### The routes keep the old scheme
 
-- Check the ConfigMap, as in Step 2. After you edit it yourself, restart the controller:
+- Check the ConfigMap, as in Step 1. After you edit it yourself, restart the controller:
 
     ```bash
     kubectl rollout restart deployment ome-controller-manager -n ome
