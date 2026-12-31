@@ -212,7 +212,50 @@ The next pass re-fetches only what's missing. The new agent pod checks the node'
 
 That holds as long as the retry downloads the same commit. A node [resolves an unpinned revision again](../../concepts/models/base-models.md#pin-the-hf-revision) every time it processes the model, so once `main` moves, the retry downloads the newly resolved commit instead, into the same `path` and with the same size rule: a finished file whose size the new commit didn't change is skipped and keeps the old commit's bytes, and a finished file that isn't in the new commit stays. The node reports the mixed copy `Ready`: see [Change the `hf://` source](../../concepts/models/base-models.md#change-the-hf-source) on the Base models page. To keep every pass on one snapshot, pin the commit in the URI, as in `hf://Qwen/Qwen2.5-7B-Instruct@<commit>`.
 
+The skip trusts size alone, so it also keeps a damaged file whose size still matches. To make a node read the files back and replace the ones that fail the check, send a [restoration request](#restoration-requests).
+
 This is the contract of the default policy, where each model's copy is its own. For the shared copy that `ReuseIfExists` models use, see [Share Hugging Face artifacts](shared-hf-artifacts.md#how-sharing-works).
+
+### What a restoration request checks at the `path` {#restoration-requests}
+
+A restoration request makes every node the model selects compare the copy at its `path` with the source and fix only what the comparison flags: healthy files stay as they are, and only invalid and missing files download again. A plain `hf://` retry [trusts any file at its full size](#interrupted-hf-downloads), so it keeps a damaged file whose size still matches, where a restoration request reads every file and replaces it.
+
+Request one by setting a value the model hasn't had before in its `ome.io/artifact-rehydration-id` annotation:
+
+```bash
+kubectl annotate clusterbasemodel qwen2-5-7b-instruct ome.io/artifact-rehydration-id=check-1 --overwrite
+```
+
+```output
+clusterbasemodel.ome.io/qwen2-5-7b-instruct annotated
+```
+
+Give each request a new value — a value that doesn't change requests nothing — and each node records the request it completed in its entry in [the node's ConfigMap](#step-3-check-where-a-model-is-ready). While the model carries [`ome.io/artifact-residency: Evicted`](../../concepts/models/base-models.md#evict-a-models-weights), the agent evicts instead of restoring, so to bring back an evicted model, remove that annotation, then set a new request value.
+
+A restoration request covers the models that keep a copy of their own at `path`:
+
+- An `hf://` model with a `path`, whatever its `downloadPolicy` — except a serving [TensorRT-LLM model](#tensorrt-llm-models), one with `modelFormat.name: tensorrtllm` whose `additionalMetadata.type` is unset or `Serving`.
+- An `oci://` model with a `path`. A serving TensorRT-LLM model checks only the objects built for its node's GPU, as its downloads do.
+
+The `path` must be a plain directory inside the models root — `modelAgent.hostPath` in the chart — not a symlink, and outside the shared `_artifacts` store: the same bounds as [eviction](../../concepts/models/base-models.md#evict-a-models-weights). A `ReuseIfExists` model whose `path` is a link to a [shared copy](shared-hf-artifacts.md#how-sharing-works), or that has nothing at its `path`, restores through the shared store instead; one whose copy is a plain directory of its own is checked in place like any other. For any other source the agent handles — `local://`, `modelpack://` or `vendor://` — and for a serving TensorRT-LLM `hf://` model, the node acts on nothing: the task fails, with `artifact restoration requires an eligible HF or OCI source` in the agent's log only, and the files and the label stay.
+
+What the node checks depends on the scheme:
+
+- For an `hf://` model, it resolves the URI's revision and fetches the snapshot's file list from Hugging Face — during a restoration, a failed resolution fails the pass instead of falling back to an ordinary download. Then it reads every file the list names, in full: a file that's missing, a symlink, the wrong size or the wrong checksum — SHA-256 for a file stored in LFS, Git's blob SHA-1 for the rest — is invalid. A file at the `path` that the list doesn't name is neither checked nor removed. A node [resolves an unpinned revision again](../../concepts/models/base-models.md#pin-the-hf-revision) at each pass, so the check runs against whatever the branch then points to: pin the commit in the URI to check the snapshot you downloaded.
+- For an `oci://` model, it checks every object in the model's listing against the object's size and MD5 in object storage, each check taking one of the [`modelVerificationConcurrency`](#helm-values) slots. An object from a multipart upload whose metadata keeps no MD5 passes on its size alone.
+
+What happens next depends on what the inspection found:
+
+- **Every file healthy.** Nothing is written at the `path` — healthy reuse is read-only — and the node reports the model `Ready` without downloading anything.
+- **Some files invalid.** The agent removes only the invalid files and downloads again; the download [skips the files still at the `path`](#interrupted-hf-downloads), so only what was removed or missing transfers. Then it checks every file once more, and the pass fails unless the whole copy now passes.
+- **The inspection itself fails** — the source is unreachable, or something at the `path` can't be inspected, such as a directory where the list names a file. The agent removes and downloads nothing: every file stays, the invalid ones included, and the model turns `Failed` on the node with the error in the agent's log.
+
+Repair writes also need sole ownership. Before removing anything, the agent checks that the model alone accounts for the `path`: when another model's `path` or recorded files overlap it, or a link still points into it, the repair refuses and every file stays — a healthy copy, which needs no repair, still validates read-only and comes back `Ready`. A record that still ties the model to a shared copy, or to unfinished cleanup, fails the pass before the inspection reads anything.
+
+The pass reads every byte, so checking a copy takes about as long as reading it from disk, plus the metadata requests: the revision and the file list from Hugging Face, or one request per object to object storage. The model's label on the node turns `Updating` when the agent takes the request — OME places no new serving pods for the model there until it's done — and the byte check waits for one of the two [download workers](#workers-and-queues), like a download. The label turns `Ready` when the copy passes, and `Failed` when the pass can't finish; the next pass, from an agent restart or a new request value, starts the check over.
+
+!!! tip "Check a copy you suspect is damaged"
+    To verify a copy without deleting or evicting the model, send a restoration request: a healthy copy comes back `Ready` untouched, and a damaged one loses only the files that fail the check, replaced in the same pass. Watch the label per node as in [Step 3](#step-3-check-where-a-model-is-ready).
 
 ### How a delete stops a download
 
@@ -327,7 +370,7 @@ When the model is `Failed`, read the log of the agent on a node where its label 
 | A `modelpack://` model can't be pulled: no `llmman serve` daemon answers at `LLMMAN_HOST`, or the `llmman` binary is missing. Every pass pulls again, so this also fails a model that was `Ready` on the node. See [ModelPack models](#modelpack-models). | `Failed to pull ModelPack artifact for model` |
 | Hugging Face answered with an error or a rate limit. | The error |
 
-After you fix the cause, restart the agent pod on the node, as in [A model stays `Updating`](#a-model-stays-updating). For an `oci://` model, the new agent downloads only the mismatched files. For an `hf://` model, it skips the files already in the `path` at their full size and downloads the rest: see [What an interrupted `hf://` download keeps](#interrupted-hf-downloads).
+After you fix the cause, restart the agent pod on the node, as in [A model stays `Updating`](#a-model-stays-updating). For an `oci://` model, the new agent downloads only the mismatched files. For an `hf://` model, it skips the files already in the `path` at their full size and downloads the rest: see [What an interrupted `hf://` download keeps](#interrupted-hf-downloads). To make the node read and check the files it kept, send a [restoration request](#restoration-requests) instead.
 
 ### A model stays `Updating`
 
