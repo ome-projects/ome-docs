@@ -40,6 +40,32 @@ A resumed cleanup deletes nothing that gained a user while it waited: when anoth
 !!! tip "Pin the commit"
     Nodes resolve `main` whenever they process a model, including after the agent restarts. Once `main` moves, models that a node processes again switch to the new commit, and the node downloads it. To keep your models on one snapshot, put the commit in the URI, as in `hf://Qwen/Qwen2.5-7B-Instruct@<commit>`.
 
+### Restoring an evicted model
+
+[Evicting a model's weights](../../concepts/models/base-models.md#evict-a-models-weights) treats a shared copy the way deleting the model does: the node drops the model's link, and keeps every file that another model, in any namespace, still uses. To restore the model, remove the `ome.io/artifact-residency` annotation and put a new value in the `ome.io/artifact-rehydration-id` annotation, which names the restoration request. On a node where the copy survived, the restore downloads nothing: the agent links the model's `path` to the copy again, records the link, and trusts the copy as it stands. It confirms that the node records the copy `Ready` and that the link is in place, but doesn't validate the copy's files — the same for an `hf://` model and an [OCI mirror](#share-oci-mirrors-of-hugging-face-snapshots) — and it needs no [download worker](model-agent.md#workers-and-queues). Only the restart check still runs: an agent that just started checks the copy once before any restore of it reports, and a restoration request neither skips nor repeats that check.
+
+The node publishes the restore in a fixed order: the model's entry in [the node's ConfigMap](model-agent.md#step-3-check-where-a-model-is-ready) turns `Ready` first, recording the request's value, and only then does the model's `Ready` label return. So once the label is back, the entry already says which request it answered. After a restore with `ome.io/artifact-rehydration-id: restore-1`:
+
+```bash
+kubectl get configmap gpu-node-1 -n ome \
+  -o jsonpath='{.data.clusterbasemodel\.qwen2-5-7b-instruct}' | jq '{status, artifactRehydrationID}'
+```
+
+```output
+{
+  "status": "Ready",
+  "artifactRehydrationID": "restore-1"
+}
+```
+
+Before the entry turns `Ready`, and again before the label, the agent re-reads the model and the node, and a stale attempt publishes nothing: the request's value or the model's UID changed, the source, `path` or placement changed, the eviction annotation is back, or the node is being deleted or stopped matching the model. As with eviction, an edit mid-restore makes the node start over against the current spec. An eviction whose cleanup stopped partway doesn't block the restore either: the restore task finishes the cleanup receipt's work first, then re-attaches, or downloads when the files went with it.
+
+When the eviction deleted the copy, because the model was its last user, there's nothing to re-attach: the node downloads the snapshot into `_artifacts` again, checks the downloaded files as after any download, and links the model's `path` to it. A restore repairs a surviving copy only when the node's records already call for it — the copy isn't recorded `Ready` — or when you pair the request with a [repair annotation](../../reference/api/labels-and-annotations.md#basemodel-annotations) or a source change: the agent then checks the copy's files and downloads damaged ones again. A new request alone never rewrites a `Ready` copy.
+
+A repair during a restore never overwrites files that anything outside the node's records still reads. The recorded models that share the copy don't block it: the agent takes back the `Ready` it reported for them before it replaces a file — when taking it back fails, nothing is replaced — and reports them `Ready` again when it finishes. Everything else blocks it: another model whose `path` or recorded files overlap the copy, or a link the records don't know, makes the agent refuse, with `cannot restore corrupt Shared bytes used by another model` in its log as the task's failure or a retry's cause, and every file and link stays.
+
+A restore also refuses the model's own `path` while files that aren't the link sit there: an `hf://` model fails on the node with `Shared restoration cannot adopt a resident Direct path`, rather than quietly keeping them as [a copy of its own](#a-model-has-a-copy-of-its-own). Remove the files, or move the model to a new `path`. An `oci://` mirror isn't refused: it falls back to a copy of its own.
+
 ### Losing the node's records
 
 Which model uses which copy is part of the node's records: the agent keeps them in the node's ConfigMap from [Step 3 of Run the model agent](model-agent.md#step-3-check-where-a-model-is-ready), under keys that start with `artifact.huggingface.`. OME deletes that ConfigMap when the node is removed from the cluster. So a node that went away during maintenance and rejoined with its model disk intact still has its shared copies, but no records of them.
@@ -199,6 +225,7 @@ The model's label on the node is `Failed`, and the agent's log has `task failed 
 | `failed content validation` | The files downloaded for an `hf://` model don't match the commit's list of files. |
 | `shared Hugging Face parent <key> has unrecorded child symlinks; refusing to replace files` | The copy has damaged files, but links that aren't in [the node's records](#losing-the-nodes-records) still point to it, usually because the records were lost. The agent leaves the files and every link in place. |
 | `cannot replace child path <path> still used by another model` | You changed the model's source, commit or policy, and another model has the same `path`. Give this model its own `path`. |
+| `Shared restoration cannot adopt a resident Direct path` | You [restored an evicted](#restoring-an-evicted-model) `hf://` model, and files that aren't the link to the shared copy sit at its `path`. The agent doesn't adopt them. Remove them, or move the model to a new `path`. |
 | `legacy HF artifact has descendants` | Other models on the node link to its files through v1.2.2's `ReuseIfExists`. Restart the agent pod once they have copies of their own, or give this model a new `path`. |
 
 The agent doesn't try a failed model again by itself. After you fix the cause, restart the agent pod on the node: see [A model stays `Updating`](model-agent.md#a-model-stays-updating).
