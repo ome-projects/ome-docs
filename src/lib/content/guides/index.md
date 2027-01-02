@@ -209,6 +209,10 @@ The OME scheduler and Alfred are alpha. Their configuration and behavior can cha
 
     Install the ome-quota-manager, split a cluster's GPUs among teams with an AcceleratorQuota tree, and charge workloads to each team's Kueue budget.
 
+-   **[Project quota across clusters](operate-ome/project-quota-across-clusters.md)**
+
+    Author one fleet-wide AcceleratorQuota tree on the control-plane cluster, and let the alpha management-mode quota manager project each workload cluster's share onto it, with Proportional or Explicit splits.
+
 </div>
 
 ## Multi-cluster
