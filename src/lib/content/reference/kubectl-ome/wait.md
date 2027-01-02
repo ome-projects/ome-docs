@@ -99,7 +99,7 @@ A match also needs Rollout validity `Valid`, which the [Rollout issue rows](#rol
 
     A service that declares all four roles — the encoder beside the engine, the decoder and the router — doesn't get that far. The wait refuses any snapshot with more than three `status.components` entries, and the controller writes one entry per declared role, so the first check that reads the reconciled service — normally the very first — ends the wait with [`RolloutInspectionLimit`](#error-messages), exit `1` and no report, however long its `--timeout`. `kubectl ome rollout status` doesn't share this limit: it still prints its report for the same service.
 
-    Either way, an encoder service must declare rollout groups (`EncoderRequiresRolloutGroups`), so there's nothing in the spec to fix. Gate on [`condition=Ready`](#condition-ready) instead, which reads the InferenceService itself. `Ready` follows the engine and the ingress, not the encoder, so to cover the encoder too, block on its own condition with `kubectl wait inferenceservice/chat -n prod --for=condition=EncoderReady --timeout=30m`.
+    Either way, an encoder service must declare rollout groups (`EncoderRequiresRolloutGroups`), so there's nothing in the spec to fix. Gate on [`condition=Ready`](#condition-ready) instead, which reads the InferenceService itself and covers the encoder: `Ready` is `True` only while `IngressReady` and every declared role's ready condition are `True`, `EncoderReady` included. To watch the encoder alone, block on its condition with `kubectl wait inferenceservice/chat -n prod --for=condition=EncoderReady --timeout=30m`.
 
 ### `migration=terminal` {#migration-terminal}
 
