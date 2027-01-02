@@ -95,7 +95,11 @@ Waits for the rollout state that [`kubectl ome rollout status`](rollout.md#statu
 A match also needs Rollout validity `Valid`, which the [Rollout issue rows](#rollout-fields) can take away. `EpochUnverifiable` and `AnalysisInconclusive` are the only issues a match tolerates. `GroupStatusMissing`, `ComponentStatusMissing` and `CanaryStatusMissing` turn the validity `Unavailable`, with reason `RolloutNotRecorded` and the warning `MissingRolloutEvidence`, until the controller writes the missing status. Any other issue turns it `Invalid`, with reason `InvalidRollout` and the warning `InvalidRolloutRecord`. `EpochUnverifiable` shows for any service with rollout groups.
 
 !!! warning "An encoder service never matches a rollout predicate"
-    The wait projects the same report as `rollout status`, which [doesn't know the encoder](rollout.md#status-output-fields): a rollout group that lists [the encoder](../../concepts/serving/inference-services.md#the-encoder) reads as `SpecMalformed`, and the encoder's `status.components` entry, which the controller writes when it reconciles the service, as `StatusMalformed`. Either issue turns Rollout validity `Invalid`, so every check reports `InvalidRollout` with the warning `InvalidRolloutRecord`, Reported rollout shows `Unknown`, and `rollout=stable`, `failed` and `rolled-back` all run to `TimedOut`, exit `2`. An encoder service must declare rollout groups (`EncoderRequiresRolloutGroups`), so there's nothing in the spec to fix. Gate on [`condition=Ready`](#condition-ready) instead, which reads the InferenceService itself. `Ready` follows the engine and the ingress, not the encoder, so to cover the encoder too, block on its own condition with `kubectl wait inferenceservice/chat -n prod --for=condition=EncoderReady --timeout=30m`.
+    The wait projects the same report as `rollout status`, which [doesn't know the encoder](rollout.md#status-output-fields): a rollout group that lists [the encoder](../../concepts/serving/inference-services.md#the-encoder) reads as `SpecMalformed`, and the encoder's `status.components` entry, which the controller writes when it reconciles the service, as `StatusMalformed`. Either issue turns Rollout validity `Invalid`, so on an encoder service with at most three declared roles every check reports `InvalidRollout` with the warning `InvalidRolloutRecord`, Reported rollout shows `Unknown`, and `rollout=stable`, `failed` and `rolled-back` all run to `TimedOut`, exit `2`.
+
+    A service that declares all four roles — the encoder beside the engine, the decoder and the router — doesn't get that far. The wait refuses any snapshot with more than three `status.components` entries, and the controller writes one entry per declared role, so the first check that reads the reconciled service — normally the very first — ends the wait with [`RolloutInspectionLimit`](#error-messages), exit `1` and no report, however long its `--timeout`. `kubectl ome rollout status` doesn't share this limit: it still prints its report for the same service.
+
+    Either way, an encoder service must declare rollout groups (`EncoderRequiresRolloutGroups`), so there's nothing in the spec to fix. Gate on [`condition=Ready`](#condition-ready) instead, which reads the InferenceService itself and covers the encoder: `Ready` is `True` only while `IngressReady` and every declared role's ready condition are `True`, `EncoderReady` included. To watch the encoder alone, block on its condition with `kubectl wait inferenceservice/chat -n prod --for=condition=EncoderReady --timeout=30m`.
 
 ### `migration=terminal` {#migration-terminal}
 
@@ -252,7 +256,7 @@ Reported rollout, Rollout state, Rollout epoch and Coordination Ready show REPOR
 | `RolloutMatched` | The rollout is valid and reports the requested state. |
 | `RolloutNotMatched` | The rollout is valid and reports another state. |
 | `RolloutNotRecorded` | Status the rollout needs is missing. |
-| `InvalidRollout` | The rollout record is invalid: malformed status, or a Rollout issue the match neither tolerates nor waits out, such as the `SpecMalformed` and `StatusMalformed` an [encoder service](#rollout) always shows. |
+| `InvalidRollout` | The rollout record is invalid: malformed status, or a Rollout issue the match neither tolerates nor waits out, such as the `SpecMalformed` and `StatusMalformed` an [encoder service](#rollout) with at most three declared roles always shows. |
 
 `-o wide` adds counts of what the CLI inspected, then Cancellation.
 
@@ -654,7 +658,7 @@ Errors print to stderr as `error: <message>`. After exit code `2`, the message i
 | `AcquisitionBudgetExceeded` | More reads than the timeout allows. |
 | `EventBudgetExceeded` | Too many watch events. |
 | `ConditionInspectionLimit` | Too many conditions to inspect, or, for `runtime-sync=acknowledged`, too many finalizers. |
-| `RolloutInspectionLimit` | The rollout status is too large to inspect. |
+| `RolloutInspectionLimit` | The rollout status is too large to inspect. Permanent on a service that declares [all four roles](#rollout): its fourth `status.components` entry is always over the limit of three. |
 | `WaitOutputFailed` | The CLI couldn't write the report. |
 | `Canceled` | Ctrl-C or SIGTERM. |
 
