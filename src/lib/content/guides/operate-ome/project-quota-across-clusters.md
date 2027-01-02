@@ -86,7 +86,7 @@ The hub runs its own `ome-quota-manager` release, in `management` mode. Two valu
 | `projection.origin` | The identity stamped on every copy this plane writes, and what its sweep selects on. Two planes projecting onto one member must not share it, or each reaps the other's work. |
 | `projection.fieldManager` | Owns the fields this plane applies on a member. Separate from `materialize.fieldManager`, which owns Kueue objects on a workload cluster. |
 | `projection.defaultDistributionPolicy` | The fleet-wide fallback split for a budget whose node declares none: `Explicit` or `Proportional`. Empty is not a policy — such a budget is reported unresolved rather than split by a guess. |
-| `projection.execCredentials` | Permits kubeconfigs that authenticate through an exec plugin: `enabled`, plus the plugin basenames in `allowedCommands`. The plugin binary must be in the quota manager's image. |
+| `projection.execCredentials` | Permits kubeconfigs that authenticate through an exec plugin: `enabled`, plus the commands in `allowedCommands`, each matched exactly — a bare name such as `aws` permits PATH resolution, and an absolute path pins one binary. The plugin binary must be in the quota manager's image. |
 
 The `materialize` and `capacity` values are workload-mode settings, which a management install ignores. Write the hub's values:
 
