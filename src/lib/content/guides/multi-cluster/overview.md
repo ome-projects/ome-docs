@@ -7,7 +7,7 @@ since: v1.3
 
 Multi-cluster serving runs one [InferenceService](../../concepts/serving/inference-services.md) on several Kubernetes clusters. You create the InferenceService on one cluster, the control plane. OME copies it onto the workload clusters that its placement chooses, where each cluster's own OME serves it, and can split its traffic across them behind one hostname. This page explains the parts, then links every multi-cluster page in the order you need it.
 
-Multi-cluster serving is alpha, still in development, and off by default. Its APIs, settings and `kubectl ome` commands can change between releases. Two of its parts aren't usable yet: registering a workload cluster through a ClusterProfile, and fleet-wide quota. To turn it on, give one cluster the control-plane role and register the workload clusters there, as [Set up multi-cluster serving](set-up-multi-cluster.md) shows.
+Multi-cluster serving is alpha, still in development, and off by default. Its APIs, settings and `kubectl ome` commands can change between releases. One of its parts isn't usable yet: registering a workload cluster through a ClusterProfile. To turn it on, give one cluster the control-plane role and register the workload clusters there, as [Set up multi-cluster serving](set-up-multi-cluster.md) shows.
 
 ## How the parts fit together
 
@@ -92,7 +92,7 @@ Quota stays per workload cluster. Placement gives the components of each copy th
 
 `SplitByCapacity` divides a service's replicas by the accelerator capacity that the [quota manager](../operate-ome/accelerator-quota.md) reports for each workload cluster.
 
-Fleet-wide quota is still in development. The quota manager's `management` mode is meant to hold one quota tree for the whole fleet, project each workload cluster's share onto that cluster, and report each cluster's part in the status of the AcceleratorQuotas. [How quotas work](../operate-ome/accelerator-quota.md#how-quotas-work) says what not to build on yet.
+Fleet-wide quota builds on that. The quota manager's `management` mode holds one quota tree for the whole fleet on the control-plane cluster, projects each workload cluster's share onto that cluster — where the cluster's own quota manager turns it into Kueue queues — and reports each cluster's state in the status of the AcceleratorQuotas. [Project quota across clusters](../operate-ome/project-quota-across-clusters.md) sets it up.
 
 ## Learning path
 
@@ -126,7 +126,7 @@ Fleet-wide quota is still in development. The quota manager's `management` mode 
 - [Retry a failed member read within a placement pass](../operate-ome/configure-the-controller.md#retry-a-failed-member-read-within-a-placement-pass): read a derived copy again after a transient failure.
 - [Pace a placed service's status refresh](../operate-ome/configure-the-controller.md#pace-a-placed-services-status-refresh): how soon a change on a workload cluster reaches the source's status.
 - [Watch placement in the controller's metrics](../operate-ome/metrics.md#watch-placement-in-the-controllers-metrics) and [Watch the TrafficMap in the controller's metrics](../operate-ome/metrics.md#watch-the-trafficmap-in-the-controllers-metrics): dashboard and alert on placement and routing fleet-wide.
-- [How quotas work](../operate-ome/accelerator-quota.md#how-quotas-work): the quotas on each cluster, and the fleet-wide `management` mode, which is still in development.
+- [How quotas work](../operate-ome/accelerator-quota.md#how-quotas-work) and [Project quota across clusters](../operate-ome/project-quota-across-clusters.md): the quotas on each cluster, and the fleet-wide `management` mode that projects each cluster's share onto it.
 
 ### Troubleshoot
 

@@ -42,7 +42,7 @@ The webhook denies a change that breaks a rule the tree doesn't already break. I
 
 The tree's depth is bounded: a node can be at most `quotaManager.maxTreeDepth` edges below `root`, 5 by default, counting `root` as 0, so `ml-research` sits at 1 and the teams at 2. The bound is a guardrail against accidental sprawl, not a Kueue limit. The webhook denies a node past it, naming both numbers: `node is 6 levels below the root, exceeding the configured maximum of 5`. To nest deeper, raise `quotaManager.maxTreeDepth` in `quota-values.yaml` and upgrade the release, as in [Lower the high-water mark](#lower-the-high-water-mark): the chart passes the value to the quota manager as its `--max-tree-depth` flag, and 0 turns the check off. Lowering the bound under a stored node's depth doesn't remove the node: it reports `DepthExceeded` and is frozen, like any node that breaks a rule.
 
-The quota manager itself runs in one of two modes, and an install runs exactly one: the two write different halves of `root`'s status. This page covers `workload`, which turns this cluster's tree into the Kueue objects above. The other mode, `management`, holds a fleet-wide tree and projects each cluster's share onto workload clusters. Its reconciliation is still in development, so don't build on it, or on the fields that exist for it: [`spec.distribution`](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-AcceleratorQuotaSpec) and [`budgets[].perCluster`](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-AcceleratorBudget) in the API, and the `projection` and `remoteAccess` values in the chart.
+The quota manager itself runs in one of two modes, and an install runs exactly one: the two write different halves of `root`'s status. This page covers `workload`, which turns this cluster's tree into the Kueue objects above. The other mode, `management`, holds one fleet-wide tree on the multi-cluster control plane and projects each cluster's share onto workload clusters, where an install like this page's renders it. [Project quota across clusters](project-quota-across-clusters.md) sets it up, with the fields made for it: [`spec.distribution`](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-AcceleratorQuotaSpec) and [`budgets[].perCluster`](../../reference/api/ome.v1beta1.md#ome-io-v1beta1-AcceleratorBudget) in the API, and the `projection` and `remoteAccess` values in the chart.
 
 ## Step 1: Install the quota manager
 
@@ -1145,5 +1145,6 @@ resourceflavor.kueue.x-k8s.io "a100" deleted
 
 ## Next steps
 
+- [Project quota across clusters](project-quota-across-clusters.md): author one fleet-wide tree on the multi-cluster control plane, and project each cluster's share onto installs like this page's.
 - [kubectl ome quota](../../reference/kubectl-ome/quota.md): `kubectl ome quota tree` prints the tree, and `validate` exits with status 2 when it breaks a rule.
 - [Use the OME scheduler](ome-scheduler.md): OME's alpha second scheduler, for Kubernetes 1.35, places each opted-in gang in one topology domain.

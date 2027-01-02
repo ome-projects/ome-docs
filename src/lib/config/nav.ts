@@ -89,7 +89,8 @@ export const nav: NavSection[] = [
 					'scheduling/run-alfred.md',
 					'scheduling/set-up-scheduler-simulation.md',
 					'scheduling/let-alfred-migrate-instances.md',
-					'operate-ome/accelerator-quota.md'
+					'operate-ome/accelerator-quota.md',
+					'operate-ome/project-quota-across-clusters.md'
 				]
 			},
 			{
